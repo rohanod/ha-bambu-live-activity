@@ -17,21 +17,22 @@ test('same print data, live countdown without a push', () => {
   const result = presentation(states, entities, now, 'en', 'UTC');
   assert.equal(result.title, 'cone-customised');
   assert.equal(result.percent, '47%');
-  assert.equal(result.message, '10:09 finish');
+  assert.equal(result.message, 'Printing');
+  assert.equal(result.finish, '10:09');
   assert.equal(result.remaining, '9m');
   assert.equal(presentation(states, entities, now + 120000, 'en', 'UTC').remaining, '7m');
 });
 
 test('unknowns stay readable and finite', () => {
   const result = presentation({}, entities, now, 'en', 'UTC');
-  assert.equal(result.title, 'A1 mini');
+  assert.equal(result.title, '—');
   assert.equal(result.percent, '—');
   assert.equal(result.progress, 0);
   assert.equal(result.message, 'Printer unavailable');
 });
 
 test('pause, completion and error render without controls', () => {
-  for (const [status, message] of [['pause','Paused at 47%'],['finish','Finished'],['failed','Print failed'],['idle','Idle']]) {
+  for (const [status, message] of [['pause','Paused'],['finish','Finished'],['failed','Print failed'],['idle','Idle']]) {
     assert.equal(presentation({...states, print_status:{state:status}},entities,now,'en','UTC').message, message);
   }
 });

@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await runtime.async_start()
         await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
-        await async_setup_dashboard(hass, runtime.live_activity)
+        await async_setup_dashboard(hass, runtime.live_activity, entry.title)
     except Exception:
         # A setup retry must not leave a second sender listening for this printer.
         await runtime.async_stop()

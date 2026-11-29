@@ -13,7 +13,7 @@ CONF_NOTIFY_SERVICE = "notify_service"
 
 
 def dashboard_url_path(serial: str) -> str:
-    """One hidden dashboard per printer; survives reloads and upgrades."""
+    """Keep the printer dashboard route stable across upgrades."""
     return f"bambu-live-activity-{''.join(c for c in serial if c.isalnum()).lower()}"
 
 
