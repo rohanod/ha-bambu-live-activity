@@ -42,7 +42,7 @@ class BambuLiveActivityPanel extends HTMLElement {
         main { box-sizing:border-box; max-width:1120px; margin-inline:auto; padding:16px clamp(16px,4%,44px) 32px; container-type:inline-size; }
         header { display:flex; align-items:center; margin-block-end:24px; }
         h1 { margin:0; font-size:clamp(24px,4vw,32px); line-height:1.2; overflow-wrap:anywhere; }
-        .cards { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
+        .cards { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
         section { padding:20px; border-radius:var(--ha-card-border-radius,12px);
           border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#ddd));
           background:var(--ha-card-background,var(--card-background-color,#fff)); min-width:0; }

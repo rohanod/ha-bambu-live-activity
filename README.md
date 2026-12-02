@@ -41,7 +41,7 @@ The integration owns these resources; no manual helpers, automations, scripts, L
 
 - Two diagnostic timestamp sensors: **Last successful Live Activity update** and **Last published print ETA**. They expose publication state saved atomically through Home Assistant's storage API, including across restarts. They remain available after a print ends.
 - One **Live Activity model** sensor, using the same model-name resolver as the push and updating directly from printer events.
-- Open the printer by name in the Home Assistant sidebar. The dashboard separates print progress and ETA, controls, printer details, and HMS warnings. Supported controls include pause, resume, stop (with confirmation), speed and light. Live Activity links open the same dashboard at `/bambu-live-activity-<lowercase printer serial>/print`.
+- Open the printer by name in the Home Assistant sidebar. The dashboard separates print progress and ETA, controls, printer details, and HMS warnings. Controls and Printer details line up side by side on wide screens and stack on narrow ones. Supported controls include pause, resume, stop (with confirmation), speed and light. Live Activity links open the same dashboard at `/bambu-live-activity-<lowercase printer serial>/print`.
 
 The Watch and iPhone Live Activities show the last published estimate as `1h 45m` or `9m`. Companion’s native countdown includes seconds, so this display stays at the last published value and updates on qualifying printer changes. Open the dashboard for current remaining minutes.
 
