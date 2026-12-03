@@ -171,13 +171,13 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         await self.la._async_push()
         self.assertEqual(len(self.pushes), 1)
 
-    async def test_running_shows_watch_minutes_without_seconds_or_progress(self):
+    async def test_running_counts_down_on_device_from_absolute_end_time(self):
         await self.start()
         data = self.pushes[0]["data"]
-        self.assertFalse(data["chronometer"])
-        self.assertNotIn("when", data)
+        self.assertIs(data["chronometer"], True)
+        self.assertIs(data["when_relative"], False)
+        self.assertEqual(data["when"], 1_800_007_200)
         self.assertNotIn("progress", data)
-        self.assertEqual(data["critical_text"], "2h 0m")
         await self.advance(3600)
         self.assertEqual(len(self.pushes), 1)
 
@@ -187,7 +187,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         await self.advance(599)
         self.assertEqual(len(self.pushes), 1)
         await self.advance(1)
-        self.assertEqual(self.pushes[-1]["data"]["critical_text"], "1h 55m")
+        self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_007_500)
         self.assertTrue(self.pushes[-1]["data"]["silent"])
 
     async def test_drift_over_fifty_percent_is_immediate(self):
@@ -195,7 +195,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         self.eta(-3601)
         await self.advance(0)
         self.assertEqual(len(self.pushes), 2)
-        self.assertEqual(self.pushes[-1]["data"]["critical_text"], "1h 0m")
+        self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_003_599)
 
     async def test_exactly_fifty_percent_still_waits(self):
         await self.start()
@@ -256,7 +256,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
     async def test_preparing_with_valid_eta_shows_minutes(self):
         self.states["print_status"] = "prepare"
         await self.start()
-        self.assertEqual(self.pushes[-1]["data"]["critical_text"], "2h 0m")
+        self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_007_200)
 
     async def test_paused_payload_has_no_live_timer(self):
         self.states["print_status"] = "pause"
@@ -314,7 +314,10 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
             self.states["print_status"] = status
             self.la._on_change(SimpleNamespace(data={"entity_id": "print_status", "new_state": self.get_state("print_status")}))
             await self.advance(0)
-            self.assertEqual(self.pushes[-1]["data"]["critical_text"], "2h 0m" if status == "running" else "Paused")
+            if status == "running":
+                self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_007_200)
+            else:
+                self.assertEqual(self.pushes[-1]["data"]["critical_text"], "Paused")
         self.assertEqual(len(self.pushes), 3)
         self.assertEqual(self.la.starts, 1)
         self.assertFalse(any(p["message"] == "clear_notification" for p in self.pushes))
@@ -337,7 +340,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         self.eta(0)
         await self.advance(0)
         self.assertEqual(len(self.pushes), 2)
-        self.assertEqual(self.pushes[-1]["data"]["critical_text"], "2h 0m")
+        self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_007_200)
         self.eta(60)
         await self.advance(0)
         self.assertEqual(len(self.pushes), 2)
@@ -414,7 +417,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         await self.advance(0)
         self.assertEqual(len(self.pushes), 3)
         self.assertEqual(self.la.snapshot()["last_published_status"], "running")
-        self.assertEqual(self.pushes[-1]["data"]["critical_text"], "2h 0m")
+        self.assertEqual(self.pushes[-1]["data"]["when"], 1_800_007_200)
 
     async def test_terminal_clear_serialized_once(self):
         await self.start()

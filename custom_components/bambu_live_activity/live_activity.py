@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from datetime import datetime
-import math
 import logging
 from typing import Any, Awaitable, Callable
 
@@ -24,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 ACTIVE_STATES = {"prepare", "running", "pause", "slicing"}
 STOPPED_STATES = {"finish", "failed", "idle"}
 COALESCE_SECONDS = 2.0
-MINUTES_DISPLAY_VERSION = 1
+MINUTES_DISPLAY_VERSION = 2  # bump to re-sync existing activities once after a display change
 MIN_UPDATE_INTERVAL = 600.0
 NAME_WAIT_SECONDS = 30.0
 LONG_PRINT_ROLLOVER_SECONDS = 7.5 * 60 * 60
@@ -77,9 +76,15 @@ def build_payload(
         "text_color": "#F2F5F3",
     }
     if status in {"running", "prepare", "slicing"} and end_timestamp is not None:
-        minutes = max(1, math.ceil((end_timestamp - dt_util.now().timestamp()) / 60))
-        hours, minutes = divmod(minutes, 60)
-        data["critical_text"] = f"{hours}h {minutes}m" if hours else f"{minutes}m"
+        # An absolute deadline ticks down on the device, so HA only pushes when the ETA moves.
+        data.update({
+            "chronometer": True,
+            "when": end_timestamp,
+            "when_relative": False,
+            "critical_text": dt_util.as_local(
+                datetime.fromtimestamp(end_timestamp, dt_util.UTC)
+            ).strftime("%H:%M"),
+        })
     elif status in STOPPED_STATES:
         data["critical_text"] = word
     if hms:
