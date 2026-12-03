@@ -74,3 +74,14 @@ test('Bambuddy paused state shows minutes and layer controls can target its enti
     ['light', 'toggle', { entity_id: 'light.printer' }],
   ]);
 });
+
+test('smart plug toggles through its switch entity', async () => {
+  const calls = [];
+  const panel = Object.create(Panel.prototype);
+  panel._panel = { config: { entities: { plug: 'switch.plug' } } };
+  panel._hass = { states: { 'switch.plug': { state: 'off' } }, callService: async (...args) => calls.push(args) };
+  panel._render = () => {};
+  panel.shadowRoot = { querySelector: () => ({}) };
+  await panel._runControl('plug');
+  assert.deepEqual(calls, [['switch', 'toggle', { entity_id: 'switch.plug' }]]);
+});

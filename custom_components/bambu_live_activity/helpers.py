@@ -86,3 +86,35 @@ def normalize_status(status):
         "preparing": "prepare", "printing": "running",
         "paused": "pause", "finished": "finish",
     }.get(status, status)
+
+
+def resolve_plug_entities(hass, serial, override=None):
+    """Find the Bambuddy smart plug for a printer: a child device of the printer's Bambuddy device.
+
+    An explicit switch (options flow) wins. ponytail: resolved at setup; reload to pick up a plug added later.
+    """
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    if override and (chosen := registry.async_get(override)):
+        plug_devices = {chosen.device_id}
+    else:
+        printers = {
+            d.id for d in devices.devices.values()
+            if any(i[0] == BAMBUDDY_DOMAIN for i in d.identifiers)
+            and (d.serial_number or "").casefold() == serial.casefold()
+        }
+        plug_devices = {
+            d.id for d in devices.devices.values()
+            if d.via_device_id in printers and any(i[0] == BAMBUDDY_DOMAIN for i in d.identifiers)
+        }
+    entries = sorted(
+        (e for e in registry.entities.values() if e.device_id in plug_devices and not e.disabled_by),
+        key=lambda e: e.entity_id,
+    )
+    # The plug's own switch is the device's unnamed entity; the named ones are auto-off settings.
+    plug = override if override and registry.async_get(override) else next(
+        (e.entity_id for e in entries if e.domain == "switch" and e.original_name is None), None)
+    plug_device = registry.async_get(plug).device_id if plug else None
+    power = next((e.entity_id for e in entries if e.domain == "sensor" and e.device_id == plug_device
+                  and e.original_device_class == "power"), None)
+    return {k: v for k, v in {"plug": plug, "plug_power": power}.items() if v}

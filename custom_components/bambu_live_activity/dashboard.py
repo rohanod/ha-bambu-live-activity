@@ -17,7 +17,7 @@ async def async_setup_assets(hass):
     ])
 
 
-async def async_setup_dashboard(hass, activity, printer_name):
+async def async_setup_dashboard(hass, activity, printer_name, plug=None):
     integration = await async_get_integration(hass, DOMAIN)
     await panel_custom.async_register_panel(
         hass,
@@ -26,7 +26,7 @@ async def async_setup_dashboard(hass, activity, printer_name):
         module_url=f"{ASSET_URL}?v={integration.version}",
         sidebar_title=printer_name,
         sidebar_icon="mdi:printer-3d",
-        config={"entities": dict(activity.entities), "printer_name": printer_name},
+        config={"entities": {**activity.entities, **(plug or {})}, "printer_name": printer_name},
     )
 
 

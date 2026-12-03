@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.core import callback
 from .const import (
-    BAMBU_DOMAIN, BAMBUDDY_DOMAIN, CONF_NOTIFY_SERVICE, CONF_PRINTER_DEVICE, CONF_PRINTER_SERIAL,
+    BAMBU_DOMAIN, BAMBUDDY_DOMAIN, CONF_NOTIFY_SERVICE, CONF_PLUG_SWITCH, CONF_PRINTER_DEVICE, CONF_PRINTER_SERIAL,
     CONF_SOURCE, DEFAULT_DRIFT_PERCENT, DOMAIN,
 )
 from .helpers import printer_identity, resolve_progress_entities
@@ -140,12 +140,15 @@ class BambuLiveActivityOptionsFlow(config_entries.OptionsFlow):
         schema = vol.Schema({
             vol.Required(CONF_SOURCE, default=current_source): _source_selector(),
             vol.Optional(CONF_PRINTER_DEVICE): _printer_selector(),
+            vol.Optional(CONF_PLUG_SWITCH): selector.EntitySelector(selector.EntitySelectorConfig(domain="switch")),
             vol.Required("eta_drift_percent", default=entry.options.get("eta_drift_percent", DEFAULT_DRIFT_PERCENT)):
                 vol.All(vol.Coerce(float), vol.Range(min=1, max=50)),
         })
         suggested = user_input if user_input is not None else {}
-        if user_input is None and (device_id := entry.data.get(CONF_PRINTER_DEVICE)):
-            suggested = {CONF_PRINTER_DEVICE: device_id}
+        if user_input is None:
+            suggested = {CONF_PLUG_SWITCH: entry.options.get(CONF_PLUG_SWITCH)}
+            if device_id := entry.data.get(CONF_PRINTER_DEVICE):
+                suggested[CONF_PRINTER_DEVICE] = device_id
         return self.async_show_form(
             step_id="init", errors=errors,
             data_schema=self.add_suggested_values_to_schema(schema, suggested),

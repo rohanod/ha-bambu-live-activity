@@ -10,9 +10,9 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.const import Platform
 
 from .const import (
-    BAMBU_DOMAIN, BAMBUDDY_DOMAIN, CONF_PRINTER_DEVICE, CONF_PRINTER_SERIAL, CONF_SOURCE, DOMAIN,
+    BAMBU_DOMAIN, BAMBUDDY_DOMAIN, CONF_PLUG_SWITCH, CONF_PRINTER_DEVICE, CONF_PRINTER_SERIAL, CONF_SOURCE, DOMAIN,
 )
-from .helpers import resolve_progress_entities
+from .helpers import resolve_plug_entities, resolve_progress_entities
 from .runtime import BambuPrintNotificationsRuntime
 from .services import async_register_services
 from .dashboard import async_setup_assets, async_setup_dashboard, async_remove_dashboard
@@ -40,7 +40,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await runtime.async_start()
         await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
-        await async_setup_dashboard(hass, runtime.live_activity, entry.title)
+        await async_setup_dashboard(
+            hass, runtime.live_activity, entry.title,
+            resolve_plug_entities(hass, serial, entry.options.get(CONF_PLUG_SWITCH)),
+        )
     except Exception:
         # A setup retry must not leave a second sender listening for this printer.
         await runtime.async_stop()

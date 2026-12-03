@@ -10,6 +10,7 @@ IMMEDIATE_DRIFT_PERCENT = 50
 CONF_PRINTER_SERIAL = "printer_serial"
 CONF_PRINTER_DEVICE = "printer_device"
 CONF_NOTIFY_SERVICE = "notify_service"
+CONF_PLUG_SWITCH = "plug_switch"
 
 
 def dashboard_url_path(serial: str) -> str:

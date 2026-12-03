@@ -86,6 +86,7 @@
         "data": {
           "printer_device": "Bambu printer",
           "printer_source": "Printer integration",
+          "plug_switch": "Smart plug (blank = detect automatically)",
           "eta_drift_percent": "Routine ETA drift threshold (%)"
         }
       }
