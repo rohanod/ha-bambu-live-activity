@@ -330,7 +330,7 @@ class TestActivity(unittest.IsolatedAsyncioTestCase):
         self.la._on_change(SimpleNamespace(data={"entity_id":"print_status", "new_state":self.get_state("print_status")}))
         await self.advance(0)
         self.assertEqual(len(self.pushes), 2)
-        self.assertEqual(self.pushes[-1]["message"], "Printing")
+        self.assertTrue(self.pushes[-1]["message"].startswith("Printing · Finishes "))
         self.assertEqual(self.la.starts, 1)
         self.assertEqual(self.pushes[-1]["data"]["tag"], self.pushes[0]["data"]["tag"])
 

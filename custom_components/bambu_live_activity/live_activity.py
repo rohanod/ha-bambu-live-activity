@@ -53,8 +53,11 @@ def build_payload(
     hms: bool = False,
 ) -> dict[str, Any]:
     accent, card, word = STYLES.get(status, STYLES["running"])
+    finish = None if end_timestamp is None else dt_util.as_local(
+        datetime.fromtimestamp(end_timestamp, dt_util.UTC)).strftime("%H:%M")
     if status == "running":
-        message = "Printing" if end_timestamp is not None else "ETA unavailable"
+        # The clock time is absolute, so it stays true between pushes; the countdown runs on the device.
+        message = f"Printing · Finishes {finish}" if finish else "ETA unavailable"
     elif status == "pause":
         message = f"{word} at {progress}%"
     elif status in STOPPED_STATES:
@@ -81,9 +84,7 @@ def build_payload(
             "chronometer": True,
             "when": end_timestamp,
             "when_relative": False,
-            "critical_text": dt_util.as_local(
-                datetime.fromtimestamp(end_timestamp, dt_util.UTC)
-            ).strftime("%H:%M"),
+            "critical_text": finish,
         })
     elif status in STOPPED_STATES:
         data["critical_text"] = word
