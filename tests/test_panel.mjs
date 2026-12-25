@@ -3,7 +3,7 @@ import { test } from 'node:test';
 globalThis.HTMLElement = class {};
 let Panel;
 globalThis.customElements = { get() {}, define(_name, implementation) { Panel = implementation; } };
-const { presentation } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
+const { presentation, coverUrl, temperature } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
 
 const entities = Object.fromEntries(['print_status','print_progress','end_time','remaining_time','model_name'].map(k => [k, k]));
 const now = Date.parse('2026-11-06T10:00:00Z');
@@ -84,4 +84,21 @@ test('smart plug toggles through its switch entity', async () => {
   panel.shadowRoot = { querySelector: () => ({}) };
   await panel._runControl('plug');
   assert.deepEqual(calls, [['switch', 'toggle', { entity_id: 'switch.plug' }]]);
+});
+
+test('cover URL changes with the image and disappears when unavailable', () => {
+  const cover = { state: '2026-11-06T10:00:00+00:00', attributes: { entity_picture: '/api/image_proxy/image.c?token=a' } };
+  const hass = { states: { 'image.c': cover } };
+  assert.equal(coverUrl(hass, 'image.c'), '/api/image_proxy/image.c?token=a&state=2026-11-06T10%3A00%3A00%2B00%3A00');
+  cover.state = 'unavailable';
+  assert.equal(coverUrl(hass, 'image.c'), '');
+  assert.equal(coverUrl(hass, undefined), '');
+});
+
+test('temperatures round and show a target only while heating', () => {
+  const bed = { state: '59.96', attributes: { unit_of_measurement: '°C' } };
+  assert.equal(temperature(bed, { state: '60' }), '60 °C (target 60)');
+  assert.equal(temperature(bed, { state: '0' }), '60 °C');
+  assert.equal(temperature({ state: 'unavailable' }, { state: '60' }), '');
+  assert.equal(temperature(undefined), '');
 });

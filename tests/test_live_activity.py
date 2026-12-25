@@ -75,6 +75,27 @@ class TestPrinterResolution(unittest.TestCase):
                 "hms": "sensor.renamed_hms", "pause": "button.renamed_pause",
             })
 
+    def test_display_entities_match_the_status_sensors_printer(self):
+        helpers = activity.test_helpers
+        def entity(platform, domain, unique_id, disabled_by=None):
+            return SimpleNamespace(platform=platform, domain=domain, unique_id=unique_id,
+                                   entity_id=f"{domain}.{unique_id.lower()}", disabled_by=disabled_by)
+        for source, prefix, status, wanted in (
+            ("bambuddy", "ENTRY_pSERIAL_", "status", {"cover": ("image", "cover"), "bed_target": ("number", "bed_target")}),
+            ("bambu_lab", "SERIAL_", "print_status", {"cover": ("image", "cover_image"), "bed_target": ("sensor", "target_bed_temp")}),
+        ):
+            entries = [entity(source, "sensor", prefix + status)]
+            entries += [entity(source, domain, prefix + key) for domain, key in wanted.values()]
+            entries += [entity(source, "image", "OTHER_" + wanted["cover"][1]),
+                        entity(source, *helpers.DISPLAY_KEYS[source]["nozzle_target"], disabled_by="user")]
+            entries[-1].unique_id = prefix + entries[-1].unique_id
+            by_id = {entry.entity_id: entry for entry in entries}
+            registry = SimpleNamespace(entities=by_id, async_get=by_id.get)
+            with self.subTest(source=source), patch.object(helpers.er, "async_get", return_value=registry):
+                self.assertEqual(helpers.resolve_display_entities(None, entries[0].entity_id, source), {
+                    key: f"{domain}.{(prefix + name).lower()}" for key, (domain, name) in wanted.items()})
+                self.assertEqual(helpers.resolve_display_entities(None, "sensor.missing", source), {})
+
 
 class Store:
     def __init__(self):

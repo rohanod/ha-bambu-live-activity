@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Set up Bambu Live Activity",
-        "description": "Track Bambu prints as a quiet Live Activity, and notify when a print finishes.",
+        "description": "Track Bambu prints as a quiet Live Activity, and notify when a print finishes. A dashboard for the printer is added to the sidebar automatically.",
         "data": {
           "printer_device": "Bambu printer",
           "notify_service": "iPhone notification action",

@@ -23,6 +23,16 @@ SOURCE_KEYS = {
         "maintenance": "maintenance",
     },
 }
+DISPLAY_KEYS = {
+    BAMBU_DOMAIN: {
+        "cover": ("image", "cover_image"),
+        "nozzle_target": ("sensor", "target_nozzle_temp"), "bed_target": ("sensor", "target_bed_temp"),
+    },
+    BAMBUDDY_DOMAIN: {
+        "cover": ("image", "cover"),
+        "nozzle_target": ("number", "nozzle_target"), "bed_target": ("number", "bed_target"),
+    },
+}
 
 
 def printer_identity(device, source):
@@ -77,6 +87,22 @@ def resolve_progress_entities(hass, serial, source=BAMBU_DOMAIN, device_id=None)
         for entry in entries
         if entry.platform == source and (device_id is None or entry.device_id == device_id)
         and not entry.disabled_by and (entry.domain, entry.unique_id) in wanted
+    }
+
+
+def resolve_display_entities(hass, status_entity_id, source):
+    """Find dashboard-only entities beside the status sensor; the sender never tracks these."""
+    registry = er.async_get(hass)
+    status = registry.async_get(status_entity_id)
+    if status is None:
+        return {}
+    prefix = status.unique_id.removesuffix(SOURCE_KEYS[source]["print_status"])
+    wanted = {(domain, prefix + source_key): key
+              for key, (domain, source_key) in DISPLAY_KEYS[source].items()}
+    return {
+        wanted[(entry.domain, entry.unique_id)]: entry.entity_id
+        for entry in registry.entities.values()
+        if entry.platform == source and not entry.disabled_by and (entry.domain, entry.unique_id) in wanted
     }
 
 
