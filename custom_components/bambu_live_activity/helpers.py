@@ -19,7 +19,7 @@ SOURCE_KEYS = {
         "print_status": "status", "print_progress": "progress",
         "subtask_name": "current_print", "stage": "stage",
         "total_layers": "total_layers", "speed": "print_speed", "hms": "hms_status",
-        "filament": "active_filament", "ams_status": "ams_status",
+        "filament": "active_filament",
         "maintenance": "maintenance",
     },
 }
@@ -31,6 +31,7 @@ DISPLAY_KEYS = {
     BAMBUDDY_DOMAIN: {
         "cover": ("image", "cover"),
         "nozzle_target": ("number", "nozzle_target"), "bed_target": ("number", "bed_target"),
+        "ams_status": ("sensor", "ams_status"),
     },
 }
 
@@ -99,11 +100,20 @@ def resolve_display_entities(hass, status_entity_id, source):
     prefix = status.unique_id.removesuffix(SOURCE_KEYS[source]["print_status"])
     wanted = {(domain, prefix + source_key): key
               for key, (domain, source_key) in DISPLAY_KEYS[source].items()}
-    return {
+    found = {
         wanted[(entry.domain, entry.unique_id)]: entry.entity_id
         for entry in registry.entities.values()
         if entry.platform == source and not entry.disabled_by and (entry.domain, entry.unique_id) in wanted
     }
+    # Bambuddy reports an "idle" AMS even on printers without one; real units are devices below the printer.
+    # ponytail: resolved at setup, like the plug; reload to pick up an AMS added later.
+    if "ams_status" in found and not any(
+        device.via_device_id == status.device_id
+        and any(i[0] == BAMBUDDY_DOMAIN and "_ams_" in i[1] for i in device.identifiers)
+        for device in dr.async_get(hass).devices.values()
+    ):
+        del found["ams_status"]
+    return found
 
 
 def normalize_status(status):

@@ -50,6 +50,13 @@ export function temperatureLabel(label, current, target) {
   return Number(current?.state) < Number(target.state) - 3 ? `${label}, heating to ${goal}` : `${label}, target ${goal}`;
 }
 
+// Once a print is done, the layer count is old news; whether it is ready to remove is not.
+export function bedAdvice(bed) {
+  const now = degrees(bed);
+  if (!now) return '';
+  return Number(bed.state) > 40 ? `Bed is still ${now}. Let it cool before removing the print.` : 'The bed has cooled. Ready to remove.';
+}
+
 const TEMPERATURES = [['nozzle', 'Nozzle', 'mdi:printer-3d-nozzle'], ['bed', 'Bed', 'mdi:radiator']];
 const DETAILS = [
   ['stage', 'Stage', 'mdi:layers-triple'], ['filament', 'Filament', 'mdi:palette-swatch'],
@@ -63,8 +70,8 @@ const CONFIRM = {
   stop: { title: 'Stop this print?', text: 'You can’t resume it afterwards.', cancel: 'Keep printing', confirm: 'Stop print' },
   plug: { title: 'Cut power to the printer?', text: 'A print is in progress and will be interrupted.', cancel: 'Keep power on', confirm: 'Cut power' },
 };
-// Light, plug and speed show their new state on the control itself, so only these need a message.
-const SENT = { pause: 'Pause sent to the printer.', resume: 'Resume sent to the printer.', stop: 'Stop sent to the printer.' };
+// Shown on the button until the printer reports the change.
+const WORKING = { pause: 'Pausing…', resume: 'Resuming…', stop: 'Stopping…' };
 const ACTIONS = {
   pause: 'pause the print', resume: 'resume the print', stop: 'stop the print',
   chamber_light: 'switch the light', plug: 'switch the smart plug', speed: 'change the print speed',
@@ -115,6 +122,9 @@ class BambuLiveActivityPanel extends HTMLElement {
         .art img { position:absolute; inset:6%; width:88%; height:88%; object-fit:contain; }
         .art .unprinted { filter:grayscale(1); opacity:.28; }
         .art .printed { clip-path:inset(calc(100% - var(--done,100%)) 0 0 0); transition:clip-path .6s ease; }
+        /* Plays once, only when a print finishes while you are watching. */
+        .art.done { animation:done .7s var(--ease-out); }
+        @keyframes done { 35% { transform:scale(1.06) rotate(-1.5deg); } }
         .job { min-width:0; }
         .art[hidden] ~ .job { grid-column:1 / -1; }
         .status { display:inline-flex; align-items:center; gap:6px; min-height:32px; box-sizing:border-box; padding:4px 14px 4px 10px; border-radius:16px;
@@ -127,16 +137,17 @@ class BambuLiveActivityPanel extends HTMLElement {
         .percent { font-size:clamp(64px,12cqi,112px); font-weight:500; line-height:.95; letter-spacing:-.045em; font-variant-numeric:normal; }
         .left { font-size:clamp(18px,2.6cqi,24px); font-weight:500; }
         /* The card itself is the progress bar: a deeper tone of its own colour floods in behind the content. */
-        .fill { position:absolute; z-index:-1; inset-block:0; inset-inline-start:0; width:var(--done,0%); background:var(--deep); transition:width .8s cubic-bezier(.2,0,0,1),background .4s; }
+        .fill { position:absolute; z-index:-1; inset:0; transform:translateX(calc(var(--done,0%) - 100%)); background:var(--deep); transition:transform .8s cubic-bezier(.2,0,0,1),background .4s; }
+        .fill:dir(rtl) { transform:translateX(calc(100% - var(--done,0%))); }
         .minor { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; font-size:15px; }
         .minor:not(:has(.ends:not([hidden]))):has(.layer:empty) { display:none; }
 
-        button { box-sizing:border-box; font:inherit; color:inherit; border:0; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+        button { box-sizing:border-box; font:inherit; color:inherit; border:0; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+          user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
         button:focus-visible { outline:3px solid var(--primary-text-color,#212121); outline-offset:3px; }
         .overview button:focus-visible { outline-color:var(--fg); }
         button:disabled { opacity:.5; cursor:default; }
-        /* Delayed, so a command that returns quickly never flickers. */
-        button[aria-busy="true"] { opacity:.6; transition:opacity .2s .15s; }
+        button[aria-busy="true"] { cursor:progress; }
         /* Expressive press: corners tighten under the finger, then spring back. */
         .actions { grid-column:1 / -1; display:flex; gap:8px; }
         .actions button { flex:1 1 0; min-width:0; min-height:64px; padding:8px 16px; display:flex; align-items:center; justify-content:center; gap:10px;
@@ -145,7 +156,8 @@ class BambuLiveActivityPanel extends HTMLElement {
         .actions .main { flex-grow:1.6; background:var(--fg); color:var(--bg); }
         .actions .main:active:not(:disabled) { flex-grow:1.8; }
         .actions [data-control="stop"] { background:var(--soft); }
-        @media (hover:hover) {
+        .actions .main[aria-busy="true"] { background:color-mix(in srgb,var(--fg) 78%,var(--bg)); }
+        @media (hover:hover) and (pointer:fine) {
           .actions .main:hover:not(:disabled) { background:color-mix(in srgb,var(--fg) 86%,var(--bg)); }
           .actions [data-control="stop"]:hover:not(:disabled) { background:rgb(255 255 255 / .7); }
           .group button[aria-pressed="false"]:hover:not(:disabled) { background:var(--surface-highest); }
@@ -155,7 +167,20 @@ class BambuLiveActivityPanel extends HTMLElement {
         .tile { box-sizing:border-box; flex:1 1 40%; min-width:0; min-height:148px; padding:16px; display:flex; flex-direction:column; align-items:flex-start; gap:16px;
           border-radius:32px; background:var(--surface); text-align:start; transition:border-radius var(--spring),background .15s,color .15s; }
         button.tile:active:not(:disabled) { border-radius:20px; }
-        @media (hover:hover) { button.tile[aria-pressed="false"]:hover:not(:disabled) { background:var(--surface-high); } }
+        @media (hover:hover) and (pointer:fine) {
+          button.tile:hover:not(:disabled), .row:hover { background:var(--surface-high); }
+          button.tile[aria-pressed="true"]:hover:not(:disabled) { background:color-mix(in srgb,var(--on-container) 90%,var(--on-text)); }
+        }
+        .row:active { background:var(--surface-highest); }
+        .head { align-self:stretch; display:flex; align-items:center; justify-content:space-between; }
+        .hint { color:var(--muted); --mdc-icon-size:20px; width:20px; height:20px; margin-inline-end:4px; }
+        /* A real switch marks the tiles that toggle; the others open their history. */
+        .switch { box-sizing:border-box; position:relative; width:52px; height:32px; border:2px solid var(--muted); border-radius:16px; transition:background .15s,border-color .15s; }
+        .switch::after { content:""; position:absolute; inset-block-start:2px; inset-inline-start:2px; width:24px; height:24px; border-radius:50%;
+          background:var(--muted); transform:scale(.67); transition:transform var(--spring),background .15s; }
+        [aria-pressed="true"] .switch { background:var(--on-text); border-color:var(--on-text); }
+        [aria-pressed="true"] .switch::after { background:#fff; transform:translateX(20px); }
+        [aria-pressed="true"] .switch:dir(rtl)::after { transform:translateX(-20px); }
         .badge { width:48px; height:48px; border-radius:50%; display:grid; place-items:center; background:var(--surface-high); }
         .tile[aria-pressed="true"] { background:var(--on-container); color:var(--on-text); }
         .tile[aria-pressed="true"] .badge { background:#fff; }
@@ -170,16 +195,19 @@ class BambuLiveActivityPanel extends HTMLElement {
         /* One grouped list instead of near-empty tiles: label on the left, value on the right. */
         .list { flex:1 0 100%; display:grid; gap:4px; border-radius:32px; overflow:hidden; }
         .list:not(:has(> :not([hidden]))) { display:none; }
-        .row { display:flex; align-items:center; gap:14px; min-height:64px; box-sizing:border-box; padding:8px 20px 8px 16px; border-radius:6px; background:var(--surface); }
+        .row { display:flex; align-items:center; gap:14px; min-height:64px; box-sizing:border-box; padding:8px 20px 8px 16px; border-radius:6px; background:var(--surface);
+          width:100%; text-align:start; transition:background .15s; }
+        .row:focus-visible { outline-offset:-3px; border-radius:16px; }
         .row .badge { flex:none; width:40px; height:40px; }
         .row ha-icon { --mdc-icon-size:20px; width:20px; height:20px; }
         .row .sub { flex:none; font-size:16px; }
+        .row .hint { margin-inline-start:-6px; }
         .row .name { margin-inline-start:auto; min-width:0; font-size:16px; text-align:end; }
 
         .speed { flex-basis:100%; min-height:0; }
         .speed-head { display:flex; align-items:center; gap:14px; }
         .group { align-self:stretch; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
-        .group button { min-height:52px; padding:8px 14px; border-radius:14px; font-size:15px; font-weight:500; text-transform:capitalize;
+        .group button { min-height:52px; padding:8px 14px; border-radius:16px; font-size:15px; font-weight:500; text-transform:capitalize;
           background:var(--surface-high); transition:border-radius var(--spring),background .15s,color .15s; }
         .group button:active:not(:disabled) { border-radius:10px; }
         .group button[aria-pressed="true"] { border-radius:26px; background:var(--on-container); color:var(--on-text); }
@@ -201,9 +229,12 @@ class BambuLiveActivityPanel extends HTMLElement {
         .dismiss:focus-visible { outline-color:currentColor; outline-offset:-4px; }
 
         dialog { box-sizing:border-box; width:min(400px,calc(100vw - 32px)); padding:24px; border:0; border-radius:32px;
-          background:var(--surface-high); color:var(--primary-text-color,#212121); opacity:1; transform:none; transition:opacity .2s var(--ease-out),transform .2s var(--ease-out); }
-        @starting-style { dialog[open] { opacity:0; transform:scale(.96); } }
-        dialog::backdrop { background:rgb(0 0 0 / .55); }
+          background:var(--surface-high); color:var(--primary-text-color,#212121); opacity:0; transform:scale(.99); pointer-events:none;
+          transition:opacity .15s var(--ease-out),transform .15s var(--ease-out),display .15s allow-discrete,overlay .15s allow-discrete; }
+        dialog[open] { opacity:1; transform:none; pointer-events:auto; transition-duration:.35s; }
+        dialog::backdrop { background:rgb(0 0 0 / .55); opacity:0; transition:opacity .15s,display .15s allow-discrete,overlay .15s allow-discrete; }
+        dialog[open]::backdrop { opacity:1; }
+        @starting-style { dialog[open] { opacity:0; transform:scale(.98); } dialog[open]::backdrop { opacity:0; } }
         dialog h2 { font-size:24px; font-weight:500; line-height:1.25; text-wrap:balance; }
         dialog p { margin-block:8px 24px; font-size:16px; line-height:1.5; color:var(--muted); }
         .choices { display:flex; flex-wrap:wrap; gap:8px; }
@@ -230,7 +261,7 @@ class BambuLiveActivityPanel extends HTMLElement {
           .cards > * { flex:1 1 280px; }
           .cards > :is(.overview,.warnings) { flex-basis:100%; }
         }
-        @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+        @media (prefers-reduced-motion:reduce) { *, *::before, *::after, dialog::backdrop { transition:none !important; animation:none !important; } }
       </style>
       <main>
         <header><ha-menu-button></ha-menu-button><h1>Printer dashboard</h1></header>
@@ -259,24 +290,24 @@ class BambuLiveActivityPanel extends HTMLElement {
                 <div class="group"></div>
               </div>
               <button type="button" class="tile" data-control="chamber_light">
-                <span class="badge"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
+                <span class="head"><span class="badge"><ha-icon></ha-icon></span><span class="switch"></span></span>
                 <span class="text"><span class="name">Light</span><span class="sub"></span></span>
               </button>
               <button type="button" class="tile" data-control="plug">
-                <span class="badge"><ha-icon icon="mdi:power-plug"></ha-icon></span>
+                <span class="head"><span class="badge"><ha-icon></ha-icon></span><span class="switch"></span></span>
                 <span class="text"><span class="name">Smart plug</span><span class="sub"></span></span>
               </button>
             </div>
           </section>
           <section class="details"><h3><ha-icon icon="mdi:printer-3d"></ha-icon>Printer</h3>
             <div class="tiles">
-              ${TEMPERATURES.map(([key, , icon]) => `<div class="tile big" data-detail="${key}">
-                <span class="badge"><ha-icon icon="${icon}"></ha-icon></span>
+              ${TEMPERATURES.map(([key, , icon]) => `<button type="button" class="tile big" data-detail="${key}" aria-haspopup="dialog">
+                <span class="head"><span class="badge"><ha-icon icon="${icon}"></ha-icon></span><ha-icon class="hint" icon="mdi:chart-line"></ha-icon></span>
                 <span class="text"><span class="name"></span><span class="sub"></span></span>
-              </div>`).join('')}
-              <div class="list">${DETAILS.map(([key, label, icon]) => `<div class="row" data-detail="${key}">
-                <span class="badge"><ha-icon icon="${icon}"></ha-icon></span><span class="sub">${label}</span><span class="name"></span>
-              </div>`).join('')}</div>
+              </button>`).join('')}
+              <div class="list">${DETAILS.map(([key, label, icon]) => `<button type="button" class="row" data-detail="${key}" aria-haspopup="dialog">
+                <span class="badge"><ha-icon icon="${icon}"></ha-icon></span><span class="sub">${label}</span><span class="name"></span><ha-icon class="hint" icon="mdi:chevron-right"></ha-icon>
+              </button>`).join('')}</div>
             </div>
           </section>
         </div>
@@ -290,8 +321,9 @@ class BambuLiveActivityPanel extends HTMLElement {
       event.target.parentElement.hidden = true;
     });
     this.shadowRoot.addEventListener('click', event => {
-      const { control: key, option } = event.target.closest('button')?.dataset ?? {};
+      const { control: key, option, detail } = event.target.closest('button')?.dataset ?? {};
       if (key) void this._request(key, option);
+      if (detail) this._moreInfo(detail);
     });
     // Take the answer from the button itself: the close event can arrive late, after the dialog has opened again.
     const dialog = this.shadowRoot.querySelector('dialog');
@@ -304,6 +336,29 @@ class BambuLiveActivityPanel extends HTMLElement {
   }
 
   _plugOn() { return this._hass?.states[this._panel?.config?.entities?.plug]?.state === 'on'; }
+
+  // Home Assistant's own dialog, with the entity's history graph.
+  _moreInfo(detail) {
+    const entities = this._panel.config.entities;
+    const entityId = entities[detail] ?? entities[`${detail}_temp`];
+    this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId } }));
+  }
+
+  _current(key) {
+    return key in WORKING ? this._status : this._hass.states[this._panel.config.entities[key]]?.state;
+  }
+
+  // A command is open from the tap until the printer reports a change, not just until the call returns.
+  _awaiting(key) {
+    const sent = this._sent?.[key];
+    if (sent && this._current(key) !== sent.from) this._settle(key);
+    return Boolean(this._sent?.[key]);
+  }
+
+  _settle(key) {
+    clearTimeout(this._sent?.[key]?.timer);
+    delete this._sent?.[key];
+  }
 
   async _request(key, option) {
     const risky = () => this._printing && (key === 'stop' || (key === 'plug' && this._plugOn()));
@@ -325,15 +380,14 @@ class BambuLiveActivityPanel extends HTMLElement {
     return new Promise(resolve => { this._answer = resolve; });
   }
 
-  // Errors stay until dismissed or the next command; confirmations leave on their own.
-  _say(text, sticky = false) {
+  // Only problems get a message, and it stays until dismissed or the next command.
+  _say(text) {
     const root = this.shadowRoot;
     clearTimeout(this._toast);
     root.querySelector('.toast').className = text ? 'toast open' : 'toast';
-    root.querySelector('.dismiss').hidden = !sticky;
+    root.querySelector('.dismiss').hidden = !text;
     if (text) root.querySelector('.action-result').textContent = text;
     else this._toast = setTimeout(() => { root.querySelector('.action-result').textContent = ''; }, 200);
-    if (text && !sticky) this._toast = setTimeout(() => this._say(''), 4000);
   }
 
   set hass(value) {
@@ -356,7 +410,12 @@ class BambuLiveActivityPanel extends HTMLElement {
     this._clock = setInterval(() => this._render(), 60000);
   }
 
-  disconnectedCallback() { clearInterval(this._clock); clearTimeout(this._toast); this.shadowRoot.querySelector('dialog').close(); }
+  disconnectedCallback() {
+    Object.keys(this._sent ?? {}).forEach(key => this._settle(key));
+    clearInterval(this._clock);
+    clearTimeout(this._toast);
+    this.shadowRoot.querySelector('dialog').close();
+  }
 
   _render() {
     const config = this._panel?.config;
@@ -377,7 +436,8 @@ class BambuLiveActivityPanel extends HTMLElement {
     root.querySelector('.ends').hidden = view.finish === '—';
     const layers = ['current_layer', 'total_layers'].map(key => this._hass.states[config.entities[key]]?.state)
       .filter(layer => Number(layer) > 0);
-    setText(root.querySelector('.layer'), layers.length === 2 ? `Layer ${layers.join(' of ')}` : '');
+    setText(root.querySelector('.layer'), view.status === 'finish' ? bedAdvice(this._hass.states[config.entities.bed_temp])
+      : layers.length === 2 ? `Layer ${layers.join(' of ')}` : '');
     root.querySelector('.timing').hidden = view.percent === '—' && view.remaining === '—';
     root.querySelector('.percent').hidden = view.percent === '—';
     this._renderArt(config.entities, view);
@@ -386,6 +446,8 @@ class BambuLiveActivityPanel extends HTMLElement {
     fill.setAttribute('aria-valuenow', view.progress);
     fill.style.setProperty('--done', `${view.progress}%`);
     root.querySelector('.overview').dataset.status = view.status;
+    if (view.status !== this._status) root.querySelector('.art').classList.toggle('done', this._status === 'running' && view.status === 'finish');
+    this._status = view.status;
     this._renderPrinter(config.entities, view);
   }
   _renderArt(entities, view) {
@@ -448,25 +510,30 @@ class BambuLiveActivityPanel extends HTMLElement {
     const main = root.querySelector('.main');
     const resume = status === 'pause' && Boolean(entities.resume);
     main.dataset.control = resume ? 'resume' : 'pause';
-    setText(main.querySelector('span'), resume ? 'Resume' : 'Pause');
+    setText(main.querySelector('span'), this._awaiting(main.dataset.control) ? WORKING[main.dataset.control] : resume ? 'Resume' : 'Pause');
     main.querySelector('ha-icon').setAttribute('icon', resume ? 'mdi:play' : 'mdi:pause');
     main.hidden = !entities[main.dataset.control];
     main.disabled = unusable(main.dataset.control) || !(resume || status === 'running');
     const stop = root.querySelector('[data-control="stop"]');
     stop.hidden = !entities.stop;
     stop.disabled = unusable('stop');
+    setText(stop.querySelector('span'), this._awaiting('stop') ? WORKING.stop : 'Stop');
     root.querySelector('.actions').hidden = !active || (main.hidden && stop.hidden);
 
     const power = state('plug_power');
     const watts = value('plug_power') && Number.isFinite(Number(power.state))
       ? ` · ${power.state} ${power.attributes?.unit_of_measurement ?? 'W'}` : '';
-    for (const key of ['chamber_light', 'plug']) {
+    // Light and speed show the new state at once and fall back if it fails. Power never claims what is not confirmed.
+    const shown = key => this._awaiting(key) ? this._sent[key].to : value(key);
+    for (const [key, icon] of [['chamber_light', 'mdi:lightbulb'], ['plug', 'mdi:power-plug']]) {
       const tile = root.querySelector(`[data-control="${key}"]`);
-      const on = state(key)?.state === 'on';
+      const on = (key === 'plug' ? value(key) : shown(key)) === 'on';
+      tile.querySelector('ha-icon').setAttribute('icon', on ? icon : `${icon}-outline`);
       tile.hidden = !state(key);
       tile.disabled = unusable(key);
       tile.setAttribute('aria-pressed', String(on));
-      setText(tile.querySelector('.sub'), !value(key) ? 'Unavailable' : on ? `On${key === 'plug' ? watts : ''}` : 'Off');
+      setText(tile.querySelector('.sub'), !value(key) ? 'Unavailable'
+        : key === 'plug' && this._awaiting(key) ? `Turning ${this._sent[key].to}…` : on ? `On${key === 'plug' ? watts : ''}` : 'Off');
     }
 
     const options = state('speed')?.attributes?.options ?? [];
@@ -483,25 +550,32 @@ class BambuLiveActivityPanel extends HTMLElement {
       }));
     }
     for (const button of group.children) {
-      button.setAttribute('aria-pressed', String(button.dataset.option === value('speed')));
+      button.setAttribute('aria-pressed', String(button.dataset.option === shown('speed')));
       button.disabled = unusable('speed') || !value('speed');
     }
-    // Only the pressed control shows it is working; the rest of the page stays still.
-    for (const button of root.querySelectorAll('[data-control]')) {
-      button.setAttribute('aria-busy', String(this._commandPending === (button.dataset.option ?? button.dataset.control)));
+    for (const button of root.querySelectorAll('.actions button, [data-control="plug"]')) {
+      button.setAttribute('aria-busy', String(this._awaiting(button.dataset.control)));
     }
   }
 
   async _runControl(key, option) {
     const entities = this._panel?.config?.entities ?? {};
     const id = entities[key];
-    if (!id || this._commandPending || this._hass.states[id]?.state === 'unavailable') return;
-    this._commandPending = option ?? key;
+    if (!id || this._hass.states[id]?.state === 'unavailable' || this._awaiting(key)) return;
+    const from = this._current(key);
+    if (key === 'speed' && (option === from || !this._hass.states[id]?.attributes?.options?.includes(option))) return;
+    (this._sent ??= {})[key] = {
+      from, to: option ?? (from === 'on' ? 'off' : 'on'),
+      timer: setTimeout(() => {
+        this._settle(key);
+        this._say('No response yet. Check the printer connection, then try again.');
+        this._render();
+      }, key in WORKING ? 20000 : 8000),
+    };
     this._say('');
     this._render();
     try {
       if (key === 'speed') {
-        if (!this._hass.states[id]?.attributes?.options?.includes(option)) return;
         await this._hass.callService('select', 'select_option', { entity_id: id, option });
       } else if (key === 'plug') {
         await this._hass.callService('switch', 'toggle', { entity_id: id });
@@ -510,11 +584,9 @@ class BambuLiveActivityPanel extends HTMLElement {
       } else {
         await this._hass.callService('button', 'press', { entity_id: id });
       }
-      if (SENT[key]) this._say(SENT[key]);
     } catch {
-      this._say(`Unable to ${ACTIONS[key]}. Check the printer connection, then try again.`, true);
-    } finally {
-      this._commandPending = null;
+      this._settle(key);
+      this._say(`Unable to ${ACTIONS[key]}. Check the printer connection, then try again.`);
       this._render();
     }
   }

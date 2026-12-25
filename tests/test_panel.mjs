@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 globalThis.HTMLElement = class {};
+// The panel's reply timers run for seconds; tests fire them by hand.
+const timers = [];
+globalThis.setTimeout = callback => timers.push(callback);
 let Panel;
 globalThis.customElements = { get() {}, define(_name, implementation) { Panel = implementation; } };
-const { presentation, coverUrl, degrees, temperatureLabel } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
+const { presentation, coverUrl, degrees, temperatureLabel, bedAdvice } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
 
 const entities = Object.fromEntries(['print_status','print_progress','end_time','remaining_time','model_name'].map(k => [k, k]));
 const now = Date.parse('2026-11-06T10:00:00Z');
@@ -133,5 +136,33 @@ test('a failed command says what failed', async () => {
   panel._render = () => {};
   panel._say = (...args) => said.push(args);
   await panel._runControl('pause');
-  assert.deepEqual(said.at(-1), ['Unable to pause the print. Check the printer connection, then try again.', true]);
+  assert.deepEqual(said.at(-1), ['Unable to pause the print. Check the printer connection, then try again.']);
+  assert.equal(panel._awaiting('pause'), false);
+});
+
+test('a command stays open until the printer reports a change', async () => {
+  const said = [];
+  const calls = [];
+  const panel = Object.create(Panel.prototype);
+  const light = state => ({ states: { 'light.p': { state } }, callService: async (...args) => calls.push(args) });
+  panel._panel = { config: { entities: { chamber_light: 'light.p' } } };
+  panel._hass = light('off');
+  panel._render = () => {};
+  panel._say = text => said.push(text);
+  await panel._runControl('chamber_light');
+  await panel._runControl('chamber_light');
+  assert.equal(calls.length, 1);
+  assert.equal(panel._sent.chamber_light.to, 'on');
+  panel._hass = light('on');
+  assert.equal(panel._awaiting('chamber_light'), false);
+  await panel._runControl('chamber_light');
+  timers.at(-1)();
+  assert.equal(panel._awaiting('chamber_light'), false);
+  assert.match(said.at(-1), /^No response yet/);
+});
+
+test('finished prints say whether the bed has cooled', () => {
+  assert.match(bedAdvice({ state: '52.3' }), /still 52°/);
+  assert.match(bedAdvice({ state: '28' }), /Ready to remove/);
+  assert.equal(bedAdvice({ state: 'unavailable' }), '');
 });

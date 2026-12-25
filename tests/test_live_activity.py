@@ -79,7 +79,7 @@ class TestPrinterResolution(unittest.TestCase):
         helpers = activity.test_helpers
         def entity(platform, domain, unique_id, disabled_by=None):
             return SimpleNamespace(platform=platform, domain=domain, unique_id=unique_id,
-                                   entity_id=f"{domain}.{unique_id.lower()}", disabled_by=disabled_by)
+                                   entity_id=f"{domain}.{unique_id.lower()}", disabled_by=disabled_by, device_id="printer")
         for source, prefix, status, wanted in (
             ("bambuddy", "ENTRY_pSERIAL_", "status", {"cover": ("image", "cover"), "bed_target": ("number", "bed_target")}),
             ("bambu_lab", "SERIAL_", "print_status", {"cover": ("image", "cover_image"), "bed_target": ("sensor", "target_bed_temp")}),
@@ -95,6 +95,25 @@ class TestPrinterResolution(unittest.TestCase):
                 self.assertEqual(helpers.resolve_display_entities(None, entries[0].entity_id, source), {
                     key: f"{domain}.{(prefix + name).lower()}" for key, (domain, name) in wanted.items()})
                 self.assertEqual(helpers.resolve_display_entities(None, "sensor.missing", source), {})
+
+    def test_ams_status_needs_an_ams_below_the_same_printer(self):
+        helpers = activity.test_helpers
+        by_id = {f"sensor.{key}": SimpleNamespace(platform="bambuddy", domain="sensor", unique_id=f"ENTRY_pSERIAL_{key}",
+                                                  entity_id=f"sensor.{key}", disabled_by=None, device_id="printer")
+                 for key in ("status", "ams_status")}
+        registry = SimpleNamespace(entities=by_id, async_get=by_id.get)
+        def device(identifier, via="printer"):
+            return SimpleNamespace(identifiers={("bambuddy", identifier)}, via_device_id=via)
+        ams = "ENTRY_printer_SERIAL_ams_0"
+        for devices, expected in (
+            ([device("ENTRY_plug_1")], {}),
+            ([device(ams, via="other")], {}),
+            ([device("ENTRY_plug_1"), device(ams)], {"ams_status": "sensor.ams_status"}),
+        ):
+            with self.subTest(expected=expected), \
+                 patch.object(helpers.er, "async_get", return_value=registry), \
+                 patch.object(helpers.dr, "async_get", create=True, return_value=SimpleNamespace(devices=dict(enumerate(devices)))):
+                self.assertEqual(helpers.resolve_display_entities(None, "sensor.status", "bambuddy"), expected)
 
 
 class Store:
