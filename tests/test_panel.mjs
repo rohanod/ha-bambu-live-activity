@@ -28,7 +28,7 @@ test('same print data, live countdown without a push', () => {
 
 test('unknowns stay readable and finite', () => {
   const result = presentation({}, entities, now, 'en', 'UTC');
-  assert.equal(result.title, '—');
+  assert.equal(result.title, 'Check the printer connection');
   assert.equal(result.percent, '—');
   assert.equal(result.progress, 0);
   assert.equal(result.message, 'Printer unavailable');
@@ -63,7 +63,7 @@ test('Bambuddy paused state shows minutes and layer controls can target its enti
   panel._panel = { config: { entities: { resume: 'button.renamed_resume', speed: 'select.renamed_speed', chamber_light: 'light.printer' } } };
   panel._hass = {
     states: { 'button.renamed_resume': { state: 'unknown' }, 'select.renamed_speed': { state: 'normal', attributes: { options: ['normal', 'silent'] } }, 'light.printer': { state: 'on' } },
-    callService: async (...args) => calls.push(args),
+    callService: async (...args) => calls.push(args.slice(0, 3)),
   };
   panel._render = () => {};
   panel.shadowRoot = { querySelector: () => ({}) };
@@ -74,7 +74,7 @@ test('Bambuddy paused state shows minutes and layer controls can target its enti
   assert.deepEqual(calls, [
     ['button', 'press', { entity_id: 'button.renamed_resume' }],
     ['select', 'select_option', { entity_id: 'select.renamed_speed', option: 'silent' }],
-    ['light', 'toggle', { entity_id: 'light.printer' }],
+    ['light', 'turn_off', { entity_id: 'light.printer' }],
   ]);
 });
 
@@ -82,11 +82,11 @@ test('smart plug toggles through its switch entity', async () => {
   const calls = [];
   const panel = Object.create(Panel.prototype);
   panel._panel = { config: { entities: { plug: 'switch.plug' } } };
-  panel._hass = { states: { 'switch.plug': { state: 'off' } }, callService: async (...args) => calls.push(args) };
+  panel._hass = { states: { 'switch.plug': { state: 'off' } }, callService: async (...args) => calls.push(args.slice(0, 3)) };
   panel._render = () => {};
   panel.shadowRoot = { querySelector: () => ({}) };
   await panel._runControl('plug');
-  assert.deepEqual(calls, [['switch', 'toggle', { entity_id: 'switch.plug' }]]);
+  assert.deepEqual(calls, [['switch', 'turn_on', { entity_id: 'switch.plug' }]]);
 });
 
 test('cover URL changes with the image and disappears when unavailable', () => {
@@ -144,7 +144,7 @@ test('a command stays open until the printer reports a change', async () => {
   const said = [];
   const calls = [];
   const panel = Object.create(Panel.prototype);
-  const light = state => ({ states: { 'light.p': { state } }, callService: async (...args) => calls.push(args) });
+  const light = state => ({ states: { 'light.p': { state } }, callService: async (...args) => calls.push(args.slice(0, 3)) });
   panel._panel = { config: { entities: { chamber_light: 'light.p' } } };
   panel._hass = light('off');
   panel._render = () => {};
@@ -165,4 +165,35 @@ test('finished prints say whether the bed has cooled', () => {
   assert.match(bedAdvice({ state: '52.3' }), /still 52°/);
   assert.match(bedAdvice({ state: '28' }), /Ready to remove/);
   assert.equal(bedAdvice({ state: 'unavailable' }), '');
+});
+
+test('finish names the day once it is not today', () => {
+  const at = end => presentation({ ...states, end_time: { state: end } }, entities, now, 'en', 'UTC').day;
+  assert.equal(at('2026-11-06T23:59:00Z'), '');
+  assert.equal(at('2026-11-07T03:10:00Z'), 'tomorrow');
+  assert.equal(at('2026-11-08T03:10:00Z'), 'Sunday');
+  assert.match(presentation(states, entities, now, 'en', 'UTC', 'h12').finish, /^10:09\sAM$/);
+});
+
+test('an unreachable printer is explained by its plug', () => {
+  const keys = { ...entities, plug: 'plug' };
+  const status = (print, plug) => presentation({ print_status: { state: print }, plug }, keys, now).status;
+  assert.equal(status('offline', { state: 'off' }), 'off');
+  assert.equal(status('unavailable', { state: 'on', last_changed: '2026-11-06T09:59:00Z' }), 'starting');
+  assert.equal(status('unavailable', { state: 'on', last_changed: '2026-11-06T09:00:00Z' }), 'unavailable');
+  assert.equal(status('running', { state: 'off' }), 'running');
+});
+
+test('switches without a known state do nothing', async () => {
+  for (const state of ['unknown', 'unavailable']) {
+    const calls = [];
+    const panel = Object.create(Panel.prototype);
+    panel._panel = { config: { entities: { plug: 'switch.p', chamber_light: 'light.p' } } };
+    panel._hass = { states: { 'switch.p': { state }, 'light.p': { state } }, callService: async (...args) => calls.push(args) };
+    panel._render = () => {};
+    panel._say = () => {};
+    await panel._runControl('plug');
+    await panel._runControl('chamber_light');
+    assert.deepEqual(calls, []);
+  }
 });
