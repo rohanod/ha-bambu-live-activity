@@ -13,6 +13,8 @@ HACS installs from git tags/releases, so every user-visible change ships as a ne
 7. Release: `gh release create vX.Y.Z --title "vX.Y.Z" --notes "<what changed>"`.
 8. Users: HACS → update **Bambu Live Activity** → restart Home Assistant.
 
+When the user says "commit", run steps 4–7 in one go: commit, tag, push and publish the release. Never stop after the commit to ask about the rest. Still wait for the user to ask for a commit in the first place.
+
 Notes:
 - Do not commit inside the sandbox; ask for out-of-sandbox permission for git writes.
 - Keep the config-entry domain `bambu_live_activity` and the Live Activity `tag` stable so existing installs update in place.
