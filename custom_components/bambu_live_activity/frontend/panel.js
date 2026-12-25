@@ -40,12 +40,37 @@ export function coverUrl(hass, entityId) {
   return hass.hassUrl ? hass.hassUrl(url) : url;
 }
 
-export function temperature(current, target) {
-  const valid = entry => entry?.state?.trim() && Number.isFinite(Number(entry.state));
-  if (!valid(current)) return '';
-  const now = `${Math.round(Number(current.state))} ${current.attributes?.unit_of_measurement ?? ''}`.trim();
-  return valid(target) && Number(target.state) > 0 ? `${now} (target ${Math.round(Number(target.state))})` : now;
+export function degrees(entry) {
+  return entry?.state?.trim() && Number.isFinite(Number(entry.state)) ? `${Math.round(Number(entry.state))}°` : '';
 }
+
+export function temperatureLabel(label, current, target) {
+  const goal = degrees(target);
+  if (!goal || goal === '0°') return label;
+  return Number(current?.state) < Number(target.state) - 3 ? `${label}, heating to ${goal}` : `${label}, target ${goal}`;
+}
+
+const TEMPERATURES = [['nozzle', 'Nozzle', 'mdi:printer-3d-nozzle'], ['bed', 'Bed', 'mdi:radiator']];
+const DETAILS = [
+  ['stage', 'Stage', 'mdi:layers-triple'], ['filament', 'Filament', 'mdi:palette-swatch'],
+  ['ams_status', 'AMS', 'mdi:tray-full'], ['maintenance', 'Maintenance', 'mdi:wrench'],
+];
+const STATUS_ICONS = {
+  running: 'mdi:printer-3d', pause: 'mdi:pause', prepare: 'mdi:radiator', slicing: 'mdi:layers-triple',
+  finish: 'mdi:check', failed: 'mdi:alert', idle: 'mdi:printer-3d',
+};
+const CONFIRM = {
+  stop: { title: 'Stop this print?', text: 'You can’t resume it afterwards.', cancel: 'Keep printing', confirm: 'Stop print' },
+  plug: { title: 'Cut power to the printer?', text: 'A print is in progress and will be interrupted.', cancel: 'Keep power on', confirm: 'Cut power' },
+};
+// Light, plug and speed show their new state on the control itself, so only these need a message.
+const SENT = { pause: 'Pause sent to the printer.', resume: 'Resume sent to the printer.', stop: 'Stop sent to the printer.' };
+const ACTIONS = {
+  pause: 'pause the print', resume: 'resume the print', stop: 'stop the print',
+  chamber_light: 'switch the light', plug: 'switch the smart plug', speed: 'change the print speed',
+};
+// Rewriting identical text would drop selections and make screen readers repeat themselves.
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 class BambuLiveActivityPanel extends HTMLElement {
   constructor() {
@@ -54,166 +79,274 @@ class BambuLiveActivityPanel extends HTMLElement {
     // Only fixed markup enters innerHTML. Entity values always use textContent.
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display:block; min-height:100%; color:var(--primary-text-color,#212121); background:var(--primary-background-color,#fafafa);
-          --accent:#00ae42; --muted:var(--secondary-text-color,#666);
-          --accent-text:color-mix(in srgb,var(--accent) 72%,var(--primary-text-color,#212121)); }
-        main { box-sizing:border-box; max-width:1080px; margin-inline:auto; container-type:inline-size;
-          padding:8px max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); }
+        /* Material 3 Expressive roles. Surfaces follow the Home Assistant theme; containers stay pastel in light and dark. */
+        :host { display:block; min-height:100%; font-family:var(--ha-font-family-body,inherit);
+          color:var(--primary-text-color,#212121); background:var(--primary-background-color,#fafafa);
+          --muted:color-mix(in srgb,var(--secondary-text-color,#666) 78%,var(--primary-text-color,#212121));
+          --surface:color-mix(in srgb,var(--primary-text-color,#212121) 6%,var(--primary-background-color,#fafafa));
+          --surface-high:color-mix(in srgb,var(--primary-text-color,#212121) 12%,var(--primary-background-color,#fafafa));
+          --surface-highest:color-mix(in srgb,var(--primary-text-color,#212121) 18%,var(--primary-background-color,#fafafa));
+          --on-container:#cfc4ee; --on-text:#1d1338;
+          --spring:.3s cubic-bezier(.34,1.4,.64,1); --ease-out:cubic-bezier(.23,1,.32,1); }
+        main { box-sizing:border-box; max-width:1120px; margin-inline:auto; container-type:inline-size;
+          padding:8px max(12px,env(safe-area-inset-right)) calc(88px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); }
         [hidden] { display:none !important; }
-        header { display:flex; align-items:center; gap:4px; min-height:48px; margin-block-end:8px; }
-        h1 { flex:1; min-width:0; margin:0; font-size:20px; font-weight:600; line-height:1.25; overflow-wrap:anywhere; }
-        h2, h3, p { margin:0; }
-        h3 { margin-block-end:12px; font-size:16px; font-weight:600; }
-        .cards, .side { display:flex; flex-direction:column; gap:12px; min-width:0; }
-        .side:not(:has(> section:not([hidden]))) { display:none; }
-        section { box-sizing:border-box; padding:16px; min-width:0; border-radius:var(--ha-card-border-radius,12px);
-          border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#ddd));
-          background:var(--ha-card-background,var(--card-background-color,#fff)); }
+        header { display:flex; align-items:center; gap:4px; min-height:56px; padding-inline-start:4px; }
+        h1 { flex:1; min-width:0; margin:0; font-size:24px; font-weight:500; line-height:1.25; overflow-wrap:anywhere; }
+        h2, p { margin:0; }
+        h3 { display:flex; align-items:center; gap:10px; margin:0 0 12px; padding-inline-start:8px; font-size:16px; font-weight:500; color:var(--muted); }
+        ha-icon { --mdc-icon-size:24px; display:inline-flex; flex:none; width:24px; height:24px; }
+        h3 ha-icon { --mdc-icon-size:20px; width:20px; height:20px; }
+        .cards { display:flex; flex-direction:column; gap:28px; }
+        .cards > * { min-width:0; }
+        .controls:not(:has(.tiles > :not([hidden]))) { display:none; }
 
+        .overview { --bg:var(--surface); --fg:var(--primary-text-color,#212121); --soft:var(--surface-high); --deep:var(--surface-high);
+          position:relative; isolation:isolate; overflow:hidden;
+          display:grid; grid-template-columns:auto minmax(0,1fr); gap:20px 16px; align-items:center;
+          padding:20px; border-radius:36px; background:var(--bg); color:var(--fg); transition:background .4s; }
+        .overview:is([data-status="running"],[data-status="finish"]) { --bg:#bde8c5; --deep:#8fd6a0; --fg:#0a2a13; }
+        .overview:is([data-status="pause"],[data-status="prepare"],[data-status="slicing"]) { --bg:#f5dd9d; --deep:#e9c15f; --fg:#2b2000; }
+        .overview[data-status="failed"] { --bg:#ffd9d4; --deep:#ffb3a9; --fg:#410003; }
+        .overview:is([data-status="running"],[data-status="finish"],[data-status="pause"],[data-status="prepare"],[data-status="slicing"],[data-status="failed"]) {
+          --soft:rgb(255 255 255 / .45); }
         /* The part itself is the progress display: it gains colour from the plate up. */
-        .overview { display:grid; grid-template-columns:auto minmax(0,1fr); gap:16px; align-items:center; }
-        .art { position:relative; width:clamp(88px,28cqi,132px); aspect-ratio:1; border-radius:8px; overflow:hidden;
-          background:var(--secondary-background-color,#f1f2f3); }
-        .art img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+        .art { position:relative; width:clamp(92px,28cqi,132px); aspect-ratio:1; border-radius:24px; overflow:hidden; background:var(--soft); }
+        .art img { position:absolute; inset:6%; width:88%; height:88%; object-fit:contain; }
         .art .unprinted { filter:grayscale(1); opacity:.28; }
         .art .printed { clip-path:inset(calc(100% - var(--done,100%)) 0 0 0); transition:clip-path .6s ease; }
         .job { min-width:0; }
         .art[hidden] ~ .job { grid-column:1 / -1; }
-        .pill { display:inline-flex; align-items:center; gap:8px; font-size:15px; font-weight:600; color:var(--tone,var(--muted)); }
-        .pill::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor; }
-        .pill:is([data-status="running"],[data-status="finish"]) { --tone:var(--accent-text); }
-        .pill:is([data-status="pause"],[data-status="prepare"],[data-status="slicing"]) {
-          --tone:color-mix(in srgb,var(--warning-color,#e69100) 70%,var(--primary-text-color,#212121)); }
-        .pill[data-status="failed"] { --tone:var(--error-color,#c62828); }
-        .title { margin-block-start:4px; font-size:clamp(18px,3.4cqi,28px); font-weight:600; line-height:1.25; text-wrap:balance;
+        .status { display:inline-flex; align-items:center; gap:6px; min-height:32px; box-sizing:border-box; padding:4px 14px 4px 10px; border-radius:16px;
+          background:var(--soft); font-size:15px; font-weight:500; }
+        .status ha-icon { --mdc-icon-size:18px; width:18px; height:18px; }
+        .title { margin-block-start:8px; font-size:clamp(22px,4cqi,36px); font-weight:500; line-height:1.2; letter-spacing:-.01em; text-wrap:balance;
           overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-        .timing { grid-column:1 / -1; min-width:0; font-variant-numeric:tabular-nums; }
-        .row { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; }
-        .percent { font-size:clamp(36px,7cqi,56px); font-weight:700; line-height:1; letter-spacing:-.02em; }
-        .left { font-size:clamp(18px,3cqi,24px); font-weight:600; }
-        .row.minor { color:var(--muted); font-size:15px; }
-        progress { display:block; width:100%; height:12px; margin-block:12px; appearance:none;
-          border:0; border-radius:6px; overflow:hidden; background:var(--divider-color,#ddd); }
-        progress::-webkit-progress-bar { background:var(--divider-color,#ddd); }
-        progress::-webkit-progress-value { background:var(--accent); border-radius:6px; transition:width .6s ease; }
-        progress::-moz-progress-bar { background:var(--accent); border-radius:6px; }
+        .timing { grid-column:1 / -1; display:grid; gap:12px; min-width:0; font-variant-numeric:tabular-nums; }
+        .numbers { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:0 16px; }
+        .percent { font-size:clamp(64px,12cqi,112px); font-weight:500; line-height:.95; letter-spacing:-.045em; font-variant-numeric:normal; }
+        .left { font-size:clamp(18px,2.6cqi,24px); font-weight:500; }
+        /* The card itself is the progress bar: a deeper tone of its own colour floods in behind the content. */
+        .fill { position:absolute; z-index:-1; inset-block:0; inset-inline-start:0; width:var(--done,0%); background:var(--deep); transition:width .8s cubic-bezier(.2,0,0,1),background .4s; }
+        .minor { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; font-size:15px; }
+        .minor:not(:has(.ends:not([hidden]))):has(.layer:empty) { display:none; }
 
-        .warnings { border-color:var(--error-color,#c62828); }
-        .warnings h3 { color:var(--error-color,#c62828); }
-        ul { margin:0; padding-inline-start:20px; }
-        li { overflow-wrap:anywhere; }
-        li + li { margin-block-start:8px; }
+        button { box-sizing:border-box; font:inherit; color:inherit; border:0; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+        button:focus-visible { outline:3px solid var(--primary-text-color,#212121); outline-offset:3px; }
+        .overview button:focus-visible { outline-color:var(--fg); }
+        button:disabled { opacity:.5; cursor:default; }
+        /* Delayed, so a command that returns quickly never flickers. */
+        button[aria-busy="true"] { opacity:.6; transition:opacity .2s .15s; }
+        /* Expressive press: corners tighten under the finger, then spring back. */
+        .actions { grid-column:1 / -1; display:flex; gap:8px; }
+        .actions button { flex:1 1 0; min-width:0; min-height:64px; padding:8px 16px; display:flex; align-items:center; justify-content:center; gap:10px;
+          border-radius:32px; font-size:16px; font-weight:600; transition:border-radius var(--spring),flex-grow var(--spring),background .15s; }
+        .actions button:active:not(:disabled) { border-radius:16px; flex-grow:1.15; }
+        .actions .main { flex-grow:1.6; background:var(--fg); color:var(--bg); }
+        .actions .main:active:not(:disabled) { flex-grow:1.8; }
+        .actions [data-control="stop"] { background:var(--soft); }
+        @media (hover:hover) {
+          .actions .main:hover:not(:disabled) { background:color-mix(in srgb,var(--fg) 86%,var(--bg)); }
+          .actions [data-control="stop"]:hover:not(:disabled) { background:rgb(255 255 255 / .7); }
+          .group button[aria-pressed="false"]:hover:not(:disabled) { background:var(--surface-highest); }
+        }
 
-        .actions { display:flex; flex-wrap:wrap; gap:8px; }
-        .actions button { flex:1 1 120px; }
-        button, select { box-sizing:border-box; font:inherit; font-weight:600; min-height:48px; min-width:0; max-width:100%; padding:8px 16px;
-          border:1px solid transparent; border-radius:10px; cursor:pointer; color:inherit;
-          background:var(--secondary-background-color,#f1f2f3); touch-action:manipulation; transition:background .15s,border-color .15s; }
-        @media (hover:hover) { button:hover:not(:disabled), select:hover:not(:disabled) { border-color:var(--accent); } }
-        button:active:not(:disabled) { background:color-mix(in srgb,var(--accent) 18%,transparent); }
-        button:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-        button:disabled, select:disabled { opacity:.45; cursor:default; }
-        button[data-control="stop"] { color:var(--error-color,#b00020); }
-        button[aria-pressed="true"] { background:color-mix(in srgb,var(--accent) 16%,transparent); border-color:var(--accent); }
-        label { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .actions:has(> :not([hidden])) + label { margin-block-start:12px; }
-        select { flex:0 1 200px; text-transform:capitalize; }
-        .action-result:empty { display:none; }
-        .action-result { margin-block-start:12px; color:var(--muted); font-size:14px; }
-        .plug { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-        .plug h3 { margin-block-end:4px; }
-        .plug-line { display:flex; flex-wrap:wrap; gap:0 12px; color:var(--muted); font-variant-numeric:tabular-nums; }
-        .switch { flex:none; position:relative; width:72px; height:48px; padding:0; border:0; background:none; }
-        .switch:active:not(:disabled) { background:none; }
-        .switch::before { content:""; position:absolute; inset:6px 4px; border-radius:18px; background:var(--divider-color,#ccc); transition:background .2s; }
-        .switch::after { content:""; position:absolute; inset-block-start:10px; inset-inline-start:8px; width:28px; height:28px; border-radius:50%;
-          background:#fff; box-shadow:0 1px 2px #0005; transition:transform .2s; }
-        .switch[aria-checked="true"]::before { background:var(--accent); }
-        .switch[aria-checked="true"]::after { transform:translateX(28px); }
-        .switch:dir(rtl)[aria-checked="true"]::after { transform:translateX(-28px); }
+        .tiles { display:flex; flex-wrap:wrap; gap:8px; }
+        .tile { box-sizing:border-box; flex:1 1 40%; min-width:0; min-height:148px; padding:16px; display:flex; flex-direction:column; align-items:flex-start; gap:16px;
+          border-radius:32px; background:var(--surface); text-align:start; transition:border-radius var(--spring),background .15s,color .15s; }
+        button.tile:active:not(:disabled) { border-radius:20px; }
+        @media (hover:hover) { button.tile[aria-pressed="false"]:hover:not(:disabled) { background:var(--surface-high); } }
+        .badge { width:48px; height:48px; border-radius:50%; display:grid; place-items:center; background:var(--surface-high); }
+        .tile[aria-pressed="true"] { background:var(--on-container); color:var(--on-text); }
+        .tile[aria-pressed="true"] .badge { background:#fff; }
+        .text { margin-block-start:auto; min-width:0; max-width:100%; display:grid; gap:2px; }
+        .name { font-size:20px; font-weight:500; line-height:1.25; overflow-wrap:anywhere; }
+        .name::first-letter { text-transform:uppercase; }
+        .big .text { margin-block-start:0; }
+        .big .name { font-size:clamp(36px,8cqi,48px); font-weight:400; line-height:1.05; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+        .sub { font-size:15px; color:var(--muted); font-variant-numeric:tabular-nums; }
+        .tile[aria-pressed="true"] .sub { color:inherit; }
 
-        dl { margin:0; }
-        dl > div { display:flex; justify-content:space-between; gap:16px; padding-block:10px; }
-        dl > div + div { border-block-start:1px solid var(--divider-color,#ddd); }
-        dl > div:last-child { padding-block-end:0; }
-        dt { flex:none; color:var(--muted); }
-        dd { margin:0; min-width:0; font-weight:600; text-align:end; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-        dd::first-letter { text-transform:uppercase; }
+        /* One grouped list instead of near-empty tiles: label on the left, value on the right. */
+        .list { flex:1 0 100%; display:grid; gap:4px; border-radius:32px; overflow:hidden; }
+        .list:not(:has(> :not([hidden]))) { display:none; }
+        .row { display:flex; align-items:center; gap:14px; min-height:64px; box-sizing:border-box; padding:8px 20px 8px 16px; border-radius:6px; background:var(--surface); }
+        .row .badge { flex:none; width:40px; height:40px; }
+        .row ha-icon { --mdc-icon-size:20px; width:20px; height:20px; }
+        .row .sub { flex:none; font-size:16px; }
+        .row .name { margin-inline-start:auto; min-width:0; font-size:16px; text-align:end; }
 
+        .speed { flex-basis:100%; min-height:0; }
+        .speed-head { display:flex; align-items:center; gap:14px; }
+        .group { align-self:stretch; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
+        .group button { min-height:52px; padding:8px 14px; border-radius:14px; font-size:15px; font-weight:500; text-transform:capitalize;
+          background:var(--surface-high); transition:border-radius var(--spring),background .15s,color .15s; }
+        .group button:active:not(:disabled) { border-radius:10px; }
+        .group button[aria-pressed="true"] { border-radius:26px; background:var(--on-container); color:var(--on-text); }
+
+        .warnings { padding:20px; border-radius:32px; background:#ffd9d4; color:#410003; }
+        .warnings h3 { padding:0; color:inherit; font-size:20px; }
+        .warnings h3 ha-icon { --mdc-icon-size:24px; width:24px; height:24px; }
+        ul { margin:0; padding:0; list-style:none; }
+        li { max-width:70ch; overflow-wrap:anywhere; text-wrap:pretty; }
+        .code { display:block; font-size:15px; opacity:.8; }
+        li + li { margin-block-start:12px; }
+        .toast { position:fixed; z-index:1; inset-block-end:calc(16px + env(safe-area-inset-bottom)); inset-inline:16px; width:fit-content; max-width:480px;
+          box-sizing:border-box; margin-inline:auto; padding:4px 8px 4px 20px; min-height:52px; display:flex; align-items:center; gap:8px; border-radius:26px; font-size:15px;
+          background:var(--primary-text-color,#212121); color:var(--primary-background-color,#fafafa);
+          opacity:0; transform:translateY(12px); pointer-events:none; transition:opacity .15s,transform .15s var(--ease-out); }
+        .toast.open { opacity:1; transform:none; pointer-events:auto; transition-duration:.25s; }
+        .action-result { padding-block:8px; padding-inline-end:12px; }
+        .dismiss { flex:none; min-height:44px; padding:0 14px; border-radius:22px; background:none; font-size:15px; font-weight:600; }
+        .dismiss:focus-visible { outline-color:currentColor; outline-offset:-4px; }
+
+        dialog { box-sizing:border-box; width:min(400px,calc(100vw - 32px)); padding:24px; border:0; border-radius:32px;
+          background:var(--surface-high); color:var(--primary-text-color,#212121); opacity:1; transform:none; transition:opacity .2s var(--ease-out),transform .2s var(--ease-out); }
+        @starting-style { dialog[open] { opacity:0; transform:scale(.96); } }
+        dialog::backdrop { background:rgb(0 0 0 / .55); }
+        dialog h2 { font-size:24px; font-weight:500; line-height:1.25; text-wrap:balance; }
+        dialog p { margin-block:8px 24px; font-size:16px; line-height:1.5; color:var(--muted); }
+        .choices { display:flex; flex-wrap:wrap; gap:8px; }
+        .choices button { flex:1 1 140px; min-height:56px; padding:8px 16px; border-radius:28px; font-size:16px; font-weight:600; background:var(--surface-highest); transition:border-radius var(--spring); }
+        .choices button:active { border-radius:16px; }
+        .choices [value="confirm"] { background:#ffb3a9; color:#410003; }
+
+        @media (forced-colors:active) {
+          .overview, .tile, .row, .warnings, .toast.open, .actions button, .group button { border:1px solid CanvasText; }
+          button[aria-pressed="true"] { outline:3px solid Highlight; outline-offset:-3px; }
+          .fill { background:Highlight; opacity:.35; forced-color-adjust:none; }
+        }
+        @container ((min-width:440px) and (max-width:599px)) or (min-width:900px) {
+          .group { grid-template-columns:none; grid-auto-flow:column; }
+        }
         @container (min-width:600px) {
-          header { margin-block-end:12px; }
-          h1 { font-size:24px; }
-          .cards, .side { gap:16px; }
-          section { padding:20px; }
-          .overview { grid-template-columns:clamp(180px,30cqi,300px) minmax(0,1fr); gap:20px clamp(20px,4cqi,40px); padding:clamp(20px,3cqi,32px); }
-          .art { grid-row:1 / 3; width:100%; }
+          .overview { grid-template-columns:clamp(180px,32cqi,320px) minmax(0,1fr); gap:20px clamp(20px,3cqi,32px); padding:clamp(20px,2.4cqi,28px); }
+          .art { grid-row:1 / 4; width:100%; border-radius:28px; }
+          .art[hidden] ~ :is(.timing,.actions) { grid-column:1 / -1; }
           .job { align-self:end; }
-          .timing { grid-column:2; align-self:start; }
-          .art[hidden] ~ .timing { grid-column:1 / -1; }
-          /* Flex, not fixed columns: whichever cards exist share the full width. */
-          .cards { flex-flow:row wrap; align-items:flex-start; }
+          .timing, .actions { grid-column:2; align-self:start; }
+          /* Flex, not fixed columns: whichever sections exist share the full width. */
+          .cards { flex-flow:row wrap; align-items:flex-start; gap:28px 20px; }
           .cards > * { flex:1 1 280px; }
           .cards > :is(.overview,.warnings) { flex-basis:100%; }
         }
-        @media (prefers-reduced-motion:reduce) { * { transition:none !important; } .art .printed { transition:none; } }
+        @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
       </style>
       <main>
         <header><ha-menu-button></ha-menu-button><h1>Printer dashboard</h1></header>
         <div class="cards">
           <section class="overview" aria-labelledby="print-heading">
+            <div class="fill" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100"></div>
             <div class="art" hidden><img class="unprinted" alt=""><img class="printed" alt=""></div>
             <div class="job">
-              <span class="message pill" role="status"></span>
+              <div class="status"><ha-icon></ha-icon><span class="message" role="status"></span></div>
               <h2 class="title" id="print-heading"></h2>
             </div>
             <div class="timing">
-              <div class="row"><span class="percent"></span><span class="left"><span class="remaining"></span> left</span></div>
-              <progress max="100" aria-label="Print progress"></progress>
-              <div class="row minor"><span class="layer"></span><span class="ends">Finishes at <span class="finish"></span></span></div>
+              <div class="numbers"><span class="percent"></span><span class="left"><span class="remaining"></span> left</span></div>
+              <div class="minor"><span class="layer"></span><span class="ends">Finishes at <span class="finish"></span></span></div>
+            </div>
+            <div class="actions">
+              <button type="button" class="main" data-control="pause"><ha-icon></ha-icon><span></span></button>
+              <button type="button" data-control="stop"><ha-icon icon="mdi:stop"></ha-icon><span>Stop</span></button>
             </div>
           </section>
-          <section class="warnings" hidden><h3>Printer warnings</h3><ul></ul></section>
-          <div class="side">
-            <section class="controls" hidden><h3>Controls</h3>
-              <div class="actions">
-                <button type="button" data-control="pause">Pause</button>
-                <button type="button" data-control="resume">Resume</button>
-                <button type="button" data-control="stop">Stop print</button>
-                <button type="button" data-control="chamber_light">Light</button>
+          <section class="warnings" hidden><h3><ha-icon icon="mdi:alert"></ha-icon>Printer warnings</h3><ul></ul></section>
+          <section class="controls"><h3><ha-icon icon="mdi:tune-variant"></ha-icon>Controls</h3>
+            <div class="tiles">
+              <div class="tile speed" role="group" aria-label="Print speed">
+                <div class="speed-head"><span class="badge"><ha-icon icon="mdi:speedometer"></ha-icon></span><span class="name">Print speed</span></div>
+                <div class="group"></div>
               </div>
-              <label class="speed">Print speed <select></select></label>
-              <p class="action-result" role="status"></p>
-            </section>
-            <section class="plug" hidden>
-              <div><h3>Smart plug</h3><div class="plug-line"><span class="plug-state"></span><span class="plug-power"></span></div></div>
-              <button type="button" class="switch" role="switch" data-control="plug" aria-label="Printer power"></button>
-            </section>
-          </div>
-          <section class="details" hidden><h3>Printer details</h3><dl></dl></section>
+              <button type="button" class="tile" data-control="chamber_light">
+                <span class="badge"><ha-icon icon="mdi:lightbulb"></ha-icon></span>
+                <span class="text"><span class="name">Light</span><span class="sub"></span></span>
+              </button>
+              <button type="button" class="tile" data-control="plug">
+                <span class="badge"><ha-icon icon="mdi:power-plug"></ha-icon></span>
+                <span class="text"><span class="name">Smart plug</span><span class="sub"></span></span>
+              </button>
+            </div>
+          </section>
+          <section class="details"><h3><ha-icon icon="mdi:printer-3d"></ha-icon>Printer</h3>
+            <div class="tiles">
+              ${TEMPERATURES.map(([key, , icon]) => `<div class="tile big" data-detail="${key}">
+                <span class="badge"><ha-icon icon="${icon}"></ha-icon></span>
+                <span class="text"><span class="name"></span><span class="sub"></span></span>
+              </div>`).join('')}
+              <div class="list">${DETAILS.map(([key, label, icon]) => `<div class="row" data-detail="${key}">
+                <span class="badge"><ha-icon icon="${icon}"></ha-icon></span><span class="sub">${label}</span><span class="name"></span>
+              </div>`).join('')}</div>
+            </div>
+          </section>
         </div>
-      </main>`;
+      </main>
+      <div class="toast"><p class="action-result" role="status"></p><button type="button" class="dismiss" hidden>Dismiss</button></div>
+      <dialog closedby="any" aria-labelledby="ask-title" aria-describedby="ask-text"><form method="dialog">
+        <h2 id="ask-title"></h2><p id="ask-text"></p>
+        <div class="choices"><button value="cancel" autofocus></button><button value="confirm"></button></div>
+      </form></dialog>`;
     this.shadowRoot.querySelector('.printed').addEventListener('error', event => {
       event.target.parentElement.hidden = true;
     });
-    this.shadowRoot.querySelector('.actions').addEventListener('click', event => {
-      const key = event.target.closest('button')?.dataset.control;
-      if (!key || (key === 'stop' && !window.confirm('Stop this print? It cannot be resumed.'))) return;
-      void this._runControl(key);
+    this.shadowRoot.addEventListener('click', event => {
+      const { control: key, option } = event.target.closest('button')?.dataset ?? {};
+      if (key) void this._request(key, option);
     });
-    this.shadowRoot.querySelector('.switch').addEventListener('click', () => {
-      const entities = this._panel?.config?.entities ?? {};
-      const on = this._hass?.states[entities.plug]?.state === 'on';
-      const printing = ['printing', 'running', 'paused', 'pause', 'preparing', 'prepare']
-        .includes(this._hass?.states[entities.print_status]?.state);
-      if (on && printing && !window.confirm('A print is in progress. Cut power to the printer?')) return;
-      void this._runControl('plug');
+    // Take the answer from the button itself: the close event can arrive late, after the dialog has opened again.
+    const dialog = this.shadowRoot.querySelector('dialog');
+    dialog.addEventListener('click', event => {
+      const choice = event.target.closest('button')?.value;
+      if (choice) this._answer?.(choice === 'confirm');
     });
-    this.shadowRoot.querySelector('select').addEventListener('change', event => {
-      void this._runControl('speed', event.target.value);
-    });
+    dialog.addEventListener('close', () => { if (!dialog.open) this._answer?.(false); });
+    this.shadowRoot.querySelector('.dismiss').addEventListener('click', () => this._say(''));
   }
 
-  set hass(value) { this._hass = value; this._render(); }
+  _plugOn() { return this._hass?.states[this._panel?.config?.entities?.plug]?.state === 'on'; }
+
+  async _request(key, option) {
+    const risky = () => this._printing && (key === 'stop' || (key === 'plug' && this._plugOn()));
+    if (risky()) {
+      // The print can end while the question is open; then the answer no longer applies.
+      if (!await this._confirm(CONFIRM[key]) || !risky()) return;
+    } else if (key === 'stop') return;
+    await this._runControl(key, option);
+  }
+
+  _confirm({ title, text, cancel, confirm }) {
+    const dialog = this.shadowRoot.querySelector('dialog');
+    dialog.querySelector('h2').textContent = title;
+    dialog.querySelector('p').textContent = text;
+    dialog.querySelector('[value="cancel"]').textContent = cancel;
+    dialog.querySelector('[value="confirm"]').textContent = confirm;
+    this._answer?.(false);
+    if (!dialog.open) dialog.showModal();
+    return new Promise(resolve => { this._answer = resolve; });
+  }
+
+  // Errors stay until dismissed or the next command; confirmations leave on their own.
+  _say(text, sticky = false) {
+    const root = this.shadowRoot;
+    clearTimeout(this._toast);
+    root.querySelector('.toast').className = text ? 'toast open' : 'toast';
+    root.querySelector('.dismiss').hidden = !sticky;
+    if (text) root.querySelector('.action-result').textContent = text;
+    else this._toast = setTimeout(() => { root.querySelector('.action-result').textContent = ''; }, 200);
+    if (text && !sticky) this._toast = setTimeout(() => this._say(''), 4000);
+  }
+
+  set hass(value) {
+    const old = this._hass;
+    this._hass = value;
+    const ids = Object.values(this._panel?.config?.entities ?? {});
+    // Home Assistant pushes every state change in the house; redraw only for this printer's.
+    if (old && old.locale === value.locale && old.config === value.config && ids.every(id => old.states[id] === value.states[id])) {
+      this.shadowRoot.querySelector('ha-menu-button').hass = value;
+      return;
+    }
+    this._render();
+  }
   set panel(value) { this._panel = value; this._render(); }
   set narrow(value) { this._narrow = value; this._render(); }
 
@@ -223,39 +356,37 @@ class BambuLiveActivityPanel extends HTMLElement {
     this._clock = setInterval(() => this._render(), 60000);
   }
 
-  disconnectedCallback() { clearInterval(this._clock); }
+  disconnectedCallback() { clearInterval(this._clock); clearTimeout(this._toast); this.shadowRoot.querySelector('dialog').close(); }
 
   _render() {
     const config = this._panel?.config;
     if (!config || !this._hass) return;
     const view = presentation(this._hass.states, config.entities, Date.now(),
       this._hass.locale?.language || 'en', this._hass.config?.time_zone || 'UTC');
-    this.shadowRoot.querySelector('h1').textContent = config.printer_name || 'Printer dashboard';
+    setText(this.shadowRoot.querySelector('h1'), config.printer_name || 'Printer dashboard');
     const menu = this.shadowRoot.querySelector('ha-menu-button');
     menu.hass = this._hass;
     menu.narrow = Boolean(this._narrow);
-    for (const key of ['title', 'percent', 'message', 'remaining', 'finish']) {
-      this.shadowRoot.querySelector(`.${key}`).textContent = view[key];
-    }
     const root = this.shadowRoot;
-    if (view.title === '—') {
-      root.querySelector('.title').textContent = view.message === 'Printer unavailable' ? 'Check the printer connection'
-        : view.status === 'idle' ? 'No print running' : 'Untitled print';
-    }
+    for (const key of ['percent', 'message', 'remaining', 'finish']) setText(root.querySelector(`.${key}`), view[key]);
+    setText(root.querySelector('.title'), view.title !== '—' ? view.title
+      : view.message === 'Printer unavailable' ? 'Check the printer connection'
+        : view.status === 'idle' ? 'No print running' : 'Untitled print');
+    root.querySelector('.status ha-icon').setAttribute('icon', STATUS_ICONS[view.status] ?? 'mdi:lan-disconnect');
     root.querySelector('.left').hidden = view.remaining === '—';
     root.querySelector('.ends').hidden = view.finish === '—';
     const layers = ['current_layer', 'total_layers'].map(key => this._hass.states[config.entities[key]]?.state)
       .filter(layer => Number(layer) > 0);
-    root.querySelector('.layer').textContent = layers.length === 2 ? `Layer ${layers.join(' of ')}` : '';
+    setText(root.querySelector('.layer'), layers.length === 2 ? `Layer ${layers.join(' of ')}` : '');
     root.querySelector('.timing').hidden = view.percent === '—' && view.remaining === '—';
     root.querySelector('.percent').hidden = view.percent === '—';
     this._renderArt(config.entities, view);
-    const progress = root.querySelector('progress');
-    progress.hidden = view.percent === '—';
-    progress.value = view.progress;
-    this.shadowRoot.querySelector('.message').dataset.status = view.status;
-    this._renderPrinter(config.entities, view.status);
-    this._renderPlug(config.entities);
+    const fill = root.querySelector('.fill');
+    fill.hidden = view.percent === '—';
+    fill.setAttribute('aria-valuenow', view.progress);
+    fill.style.setProperty('--done', `${view.progress}%`);
+    root.querySelector('.overview').dataset.status = view.status;
+    this._renderPrinter(config.entities, view);
   }
   _renderArt(entities, view) {
     const art = this.shadowRoot.querySelector('.art');
@@ -267,23 +398,7 @@ class BambuLiveActivityPanel extends HTMLElement {
     }
     art.style.setProperty('--done', view.percent === '—' ? '100%' : view.percent);
   }
-  _renderPlug(entities) {
-    const root = this.shadowRoot;
-    const plug = this._hass.states[entities.plug];
-    const power = this._hass.states[entities.plug_power];
-    root.querySelector('.plug').hidden = !plug;
-    if (!plug) return;
-    const on = plug.state === 'on';
-    const unavailable = plug.state === 'unavailable';
-    root.querySelector('.plug-state').textContent = unavailable ? 'Unavailable' : on ? 'On' : 'Off';
-    const watts = Number(power?.state);
-    root.querySelector('.plug-power').textContent = on && Number.isFinite(watts) && power?.state !== ''
-      ? `${watts} ${power.attributes?.unit_of_measurement ?? 'W'}` : '';
-    const toggle = root.querySelector('.switch');
-    toggle.setAttribute('aria-checked', String(on));
-    toggle.disabled = Boolean(this._commandPending) || unavailable;
-  }
-  _renderPrinter(entities, status) {
+  _renderPrinter(entities, { status, message }) {
     const root = this.shadowRoot;
     const states = this._hass.states;
     const state = key => states[entities[key]];
@@ -292,62 +407,97 @@ class BambuLiveActivityPanel extends HTMLElement {
       return entry && !['unknown', 'unavailable', 'none'].includes(entry.state) ? entry.state : '';
     };
     const pretty = text => text.replaceAll('_', ' ');
-    const details = [
-      ['Stage', pretty(value('stage'))],
-      ['Filament', value('filament')],
-      ['AMS', pretty(value('ams_status'))],
-      ['Nozzle', temperature(state('nozzle_temp'), state('nozzle_target'))],
-      ['Bed', temperature(state('bed_temp'), state('bed_target'))],
-      ['Maintenance', pretty(value('maintenance'))],
-    ].filter(([, text]) => text);
-    root.querySelector('.details').hidden = !details.length;
-    root.querySelector('.details dl').replaceChildren(...details.map(([label, text]) => {
-      const row = document.createElement('div');
-      const term = document.createElement('dt');
-      const desc = document.createElement('dd');
-      term.textContent = label;
-      desc.textContent = text;
-      row.append(term, desc);
-      return row;
-    }));
+    const show = (key, text, label) => {
+      const item = root.querySelector(`[data-detail="${key}"]`);
+      item.hidden = !text;
+      setText(item.querySelector('.name'), text);
+      setText(item.querySelector('.sub'), label);
+      return Boolean(text);
+    };
+    // A stage that only repeats the status above adds nothing.
+    const repeated = ['idle', message.toLowerCase()];
+    root.querySelector('.details').hidden = ![
+      ...TEMPERATURES.map(([key, label]) => show(key, degrees(state(`${key}_temp`)),
+        temperatureLabel(label, state(`${key}_temp`), state(`${key}_target`)))),
+      ...DETAILS.map(([key, label]) => {
+        const text = pretty(value(key));
+        return show(key, key === 'stage' && repeated.includes(text.toLowerCase()) ? '' : text, label);
+      }),
+    ].some(Boolean);
 
     const errors = state('hms')?.attributes?.errors;
-    const warnings = Array.isArray(errors) && value('hms') ? errors.filter(error => error?.code) : [];
+    const warnings = (Array.isArray(errors) && value('hms') ? errors.filter(error => error?.code) : [])
+      .map(error => [String(error.description || error.severity || 'Check the printer'), `Code ${error.code}`]);
     root.querySelector('.warnings').hidden = !warnings.length;
-    root.querySelector('ul').replaceChildren(...warnings.map(error => {
-      const item = document.createElement('li');
-      item.textContent = `${error.code} · ${error.description || error.severity || 'Check printer'}`;
-      return item;
-    }));
+    if (JSON.stringify(warnings) !== this._warnings) {
+      this._warnings = JSON.stringify(warnings);
+      root.querySelector('ul').replaceChildren(...warnings.map(([text, code]) => {
+        const item = document.createElement('li');
+        const small = document.createElement('span');
+        small.className = 'code';
+        small.textContent = code;
+        item.append(text, small);
+        return item;
+      }));
+    }
 
     const active = ['running', 'pause', 'prepare', 'slicing'].includes(status);
-    const enabled = { pause: status === 'running', resume: status === 'pause', stop: active, chamber_light: true };
-    for (const button of root.querySelectorAll('.actions [data-control]')) {
-      const key = button.dataset.control;
-      // Pause and Resume share one slot; only the usable one shows.
-      button.hidden = !entities[key] || (key === 'resume' && entities.pause && status !== 'pause')
-        || (key === 'pause' && entities.resume && status === 'pause');
-      button.disabled = Boolean(this._commandPending) || !state(key) || state(key).state === 'unavailable' || !enabled[key];
+    this._printing = active;
+    const unusable = key => !state(key) || state(key).state === 'unavailable';
+    // One button swaps between Pause and Resume, so keyboard focus survives the change.
+    const main = root.querySelector('.main');
+    const resume = status === 'pause' && Boolean(entities.resume);
+    main.dataset.control = resume ? 'resume' : 'pause';
+    setText(main.querySelector('span'), resume ? 'Resume' : 'Pause');
+    main.querySelector('ha-icon').setAttribute('icon', resume ? 'mdi:play' : 'mdi:pause');
+    main.hidden = !entities[main.dataset.control];
+    main.disabled = unusable(main.dataset.control) || !(resume || status === 'running');
+    const stop = root.querySelector('[data-control="stop"]');
+    stop.hidden = !entities.stop;
+    stop.disabled = unusable('stop');
+    root.querySelector('.actions').hidden = !active || (main.hidden && stop.hidden);
+
+    const power = state('plug_power');
+    const watts = value('plug_power') && Number.isFinite(Number(power.state))
+      ? ` · ${power.state} ${power.attributes?.unit_of_measurement ?? 'W'}` : '';
+    for (const key of ['chamber_light', 'plug']) {
+      const tile = root.querySelector(`[data-control="${key}"]`);
+      const on = state(key)?.state === 'on';
+      tile.hidden = !state(key);
+      tile.disabled = unusable(key);
+      tile.setAttribute('aria-pressed', String(on));
+      setText(tile.querySelector('.sub'), !value(key) ? 'Unavailable' : on ? `On${key === 'plug' ? watts : ''}` : 'Off');
     }
-    const light = root.querySelector('[data-control="chamber_light"]');
-    light.setAttribute('aria-pressed', String(value('chamber_light') === 'on'));
-    const speed = root.querySelector('select');
+
     const options = state('speed')?.attributes?.options ?? [];
-    root.querySelector('.speed').hidden = !entities.speed;
-    if ([...speed.options].map(option => option.value).join() !== options.join()) {
-      speed.replaceChildren(...options.map(option => new Option(pretty(option), option)));
+    const group = root.querySelector('.group');
+    root.querySelector('.speed').hidden = !options.length;
+    if ([...group.children].map(button => button.dataset.option).join() !== options.join()) {
+      group.replaceChildren(...options.map(option => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.control = 'speed';
+        button.dataset.option = option;
+        button.textContent = pretty(option);
+        return button;
+      }));
     }
-    speed.value = value('speed');
-    speed.disabled = Boolean(this._commandPending) || !options.length || !value('speed');
-    root.querySelector('.controls').hidden = !Object.keys(enabled).some(key => entities[key]) && !entities.speed;
+    for (const button of group.children) {
+      button.setAttribute('aria-pressed', String(button.dataset.option === value('speed')));
+      button.disabled = unusable('speed') || !value('speed');
+    }
+    // Only the pressed control shows it is working; the rest of the page stays still.
+    for (const button of root.querySelectorAll('[data-control]')) {
+      button.setAttribute('aria-busy', String(this._commandPending === (button.dataset.option ?? button.dataset.control)));
+    }
   }
 
   async _runControl(key, option) {
     const entities = this._panel?.config?.entities ?? {};
     const id = entities[key];
     if (!id || this._commandPending || this._hass.states[id]?.state === 'unavailable') return;
-    const result = this.shadowRoot.querySelector('.action-result');
-    this._commandPending = true;
+    this._commandPending = option ?? key;
+    this._say('');
     this._render();
     try {
       if (key === 'speed') {
@@ -360,11 +510,11 @@ class BambuLiveActivityPanel extends HTMLElement {
       } else {
         await this._hass.callService('button', 'press', { entity_id: id });
       }
-      result.textContent = 'Command sent.';
+      if (SENT[key]) this._say(SENT[key]);
     } catch {
-      result.textContent = 'Command failed. Check the printer connection.';
+      this._say(`Unable to ${ACTIONS[key]}. Check the printer connection, then try again.`, true);
     } finally {
-      this._commandPending = false;
+      this._commandPending = null;
       this._render();
     }
   }

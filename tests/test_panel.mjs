@@ -3,7 +3,7 @@ import { test } from 'node:test';
 globalThis.HTMLElement = class {};
 let Panel;
 globalThis.customElements = { get() {}, define(_name, implementation) { Panel = implementation; } };
-const { presentation, coverUrl, temperature } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
+const { presentation, coverUrl, degrees, temperatureLabel } = await import('../custom_components/bambu_live_activity/frontend/panel.js');
 
 const entities = Object.fromEntries(['print_status','print_progress','end_time','remaining_time','model_name'].map(k => [k, k]));
 const now = Date.parse('2026-11-06T10:00:00Z');
@@ -95,10 +95,43 @@ test('cover URL changes with the image and disappears when unavailable', () => {
   assert.equal(coverUrl(hass, undefined), '');
 });
 
-test('temperatures round and show a target only while heating', () => {
-  const bed = { state: '59.96', attributes: { unit_of_measurement: '°C' } };
-  assert.equal(temperature(bed, { state: '60' }), '60 °C (target 60)');
-  assert.equal(temperature(bed, { state: '0' }), '60 °C');
-  assert.equal(temperature({ state: 'unavailable' }, { state: '60' }), '');
-  assert.equal(temperature(undefined), '');
+test('temperatures round and reject unusable states', () => {
+  assert.equal(degrees({ state: '59.96' }), '60°');
+  assert.equal(degrees({ state: 'unavailable' }), '');
+  assert.equal(degrees({ state: '' }), '');
+  assert.equal(degrees(undefined), '');
+});
+
+test('temperature label says heating only while clearly below target', () => {
+  assert.equal(temperatureLabel('Bed', { state: '31' }, { state: '60' }), 'Bed, heating to 60°');
+  assert.equal(temperatureLabel('Bed', { state: '58.4' }, { state: '60' }), 'Bed, target 60°');
+  assert.equal(temperatureLabel('Bed', { state: '31' }, { state: '0' }), 'Bed');
+  assert.equal(temperatureLabel('Bed', { state: '31' }, undefined), 'Bed');
+});
+
+test('stop needs a running print and a yes that still applies', async () => {
+  const run = async (answer, before, after = before) => {
+    const calls = [];
+    const panel = Object.create(Panel.prototype);
+    panel._printing = before;
+    panel._confirm = async () => { panel._printing = after; return answer; };
+    panel._runControl = async key => calls.push(key);
+    await panel._request('stop');
+    return calls;
+  };
+  assert.deepEqual(await run(true, true), ['stop']);
+  assert.deepEqual(await run(false, true), []);
+  assert.deepEqual(await run(true, false), []);
+  assert.deepEqual(await run(true, true, false), []);
+});
+
+test('a failed command says what failed', async () => {
+  const said = [];
+  const panel = Object.create(Panel.prototype);
+  panel._panel = { config: { entities: { pause: 'button.pause' } } };
+  panel._hass = { states: { 'button.pause': { state: 'unknown' } }, callService: async () => { throw new Error('offline'); } };
+  panel._render = () => {};
+  panel._say = (...args) => said.push(args);
+  await panel._runControl('pause');
+  assert.deepEqual(said.at(-1), ['Unable to pause the print. Check the printer connection, then try again.', true]);
 });
